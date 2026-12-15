@@ -41,8 +41,7 @@ const button = (action,label,ico,cls='secondary',attrs='') => `<button type="but
 const iconButton = (action,label,ico,attrs='') => `<button type="button" class="icon-button" data-action="${action}" aria-label="${esc(label)}" title="${esc(label)}" ${attrs}>${icon(ico)}</button>`;
 const glyph = p => p.promoted ? ({P:'と',L:'杏',N:'圭',S:'全',B:'馬',R:'龍'}[p.kind] || Engine.PIECE_NAMES[p.kind]) : Engine.PIECE_NAMES[p.kind];
 let library, saveTimer, saveRevision=0, saveStatus='saved', recoveryProtected=false, storageReady=true, currentDialog=null, lastFocus=null;
-const ui = {bookId:null, folderId:null, path:[], flipped:false, selected:null, search:'', expanded:new Set(), mobileNav:false, undo:[], quiz:null, busy:false, pendingImport:null, pendingExport:null, editToken:null, flow:{context:'',pages:{incoming:0,outgoing:0},rows:{incoming:1,outgoing:1}}};
-let mobileFitFrame=0;
+const ui = {bookId:null, folderId:null, path:[], flipped:false, selected:null, search:'', expanded:new Set(), mobileNav:false, undo:[], quiz:null, busy:false, pendingImport:null, pendingExport:null, editToken:null, flow:{context:'',pages:{outgoing:0}}};
 const currentBook = () => library.books.find(b => b.id === ui.bookId) || null;
 const currentKey = () => ui.path.at(-1) || currentBook()?.root;
 const currentNode = () => currentBook()?.nodes[currentKey()];
@@ -165,36 +164,23 @@ function renderMobileToolbar() {
 function renderMobileFlows(book,key) {
   if(ui.quiz&&!ui.quiz.revealed)return '';
   const context=`${book.id}:${key}:${ui.quiz?'quiz':'edit'}`;
-  if(ui.flow.context!==context)ui.flow={context,pages:{incoming:0,outgoing:0},rows:{incoming:1,outgoing:1}};
+  if(ui.flow.context!==context)ui.flow={context,pages:{outgoing:0}};
   const groups=ui.quiz?['outgoing']:['incoming','outgoing'];
   return `<section class="mobile-flows" aria-label="経路と次の指し手">${groups.map(kind=>{
-    const incoming=kind==='incoming',items=incoming?Model.incomingEdges(book,key):(book.edges[key]||[]),size=ui.flow.rows[kind]*2,pages=Math.max(1,Math.ceil(items.length/size));
-    const page=ui.flow.pages[kind]=Math.min(ui.flow.pages[kind],pages-1),start=page*size,label=incoming?'この局面への経路':'次の指し手';
+    const incoming=kind==='incoming',items=incoming?Model.incomingEdges(book,key):(book.edges[key]||[]),size=incoming?Math.max(1,items.length):3,pages=Math.max(1,Math.ceil(items.length/size));
+    const page=incoming?0:(ui.flow.pages.outgoing=Math.min(ui.flow.pages.outgoing,pages-1)),start=page*size,label=incoming?'この局面への経路':'次の指し手';
     const choices=items.slice(start,start+size).map((edge,offset)=>{
       const index=start+offset,path=incoming?(Model.findPath(book,edge.from,{avoid:key})||Model.findPath(book,edge.from)):ui.path;
       const name=moveLabel(book,incoming?edge.from:key,edge.usi,path),current=incoming&&ui.path.at(-2)===edge.from;
       const score=!incoming?book.nodes[edge.to].score:null,merged=!incoming&&Model.incomingEdges(book,edge.to).length>1;
       const detail=incoming?routeLabel(book,path,2):(score===null?'—':`${score>0?'+':''}${score}`);
       const accessible=incoming?`${name}の前へ。${routeLabel(book,path)}${current?'。今の経路':''}`:`${name}${score===null?'':`、評価値 ${score}`}${merged?'、合流先':''}`;
-      return `<button type="button" class="mobile-flow-option ${current?'current':''}" data-action="${incoming?'incoming':ui.quiz?'quiz-explore':'edge'}" data-index="${index}" aria-label="${esc(accessible)}" ${current?'aria-current="step"':''}><span class="flow-move">${esc(name)}${merged?'<span class="merge-dot">◆</span>':''}</span><span class="${incoming?'flow-route':'flow-score'}">${esc(detail)}</span></button>`;
+      const choice=`<button type="button" class="mobile-flow-option ${current?'current':''}" data-action="${incoming?'incoming':ui.quiz?'quiz-explore':'edge'}" data-index="${index}" aria-label="${esc(accessible)}" ${current?'aria-current="step"':''}><span class="flow-move">${esc(name)}${merged?'<span class="merge-dot">◆</span>':''}</span><span class="${incoming?'flow-route':'flow-score'}">${esc(detail)}</span></button>`;
+      return incoming?choice:`<div class="mobile-move-card">${choice}${ui.quiz?'':`<button type="button" class="mobile-move-delete" data-action="edge-delete" data-index="${index}" aria-label="${esc(name)}を削除" title="${esc(name)}を削除">×</button>`}</div>`;
     }).join('');
-    return `<div class="mobile-flow-row" data-kind="${kind}" data-total="${items.length}" data-page-size="${size}"><h2 class="mobile-flow-label" aria-label="${label}">${incoming?'前':'次'}<span>${items.length}</span></h2><div class="mobile-flow-options">${choices||`<span class="mobile-flow-empty">${incoming?'初期局面':'候補なし'}</span>`}</div>${pages>1?`<button type="button" class="mobile-flow-page" data-action="flow-page" data-kind="${kind}" data-pages="${pages}" aria-label="${label}の${page===pages-1?'先頭':'次'}のページ" title="${page===pages-1?'先頭':'次'}のページ"><span>${page+1}/${pages}</span>${icon(page===pages-1?'first':'chevronRight')}</button>`:''}</div>`;
+    return `<div class="mobile-flow-row" data-kind="${kind}" data-total="${items.length}" data-page-size="${size}"><h2 class="mobile-flow-label" aria-label="${label}">${incoming?'前':'次'}<span>${items.length}</span></h2><div class="mobile-flow-options" ${incoming?'role="region" aria-label="前の手の経路" tabindex="0"':''}>${choices||`<span class="mobile-flow-empty">${incoming?'初期局面':'候補なし'}</span>`}</div>${pages>1?`<button type="button" class="mobile-flow-page" data-action="flow-page" data-kind="${kind}" data-pages="${pages}" aria-label="${label}の${page===pages-1?'先頭':'次'}のページ" title="${page===pages-1?'先頭':'次'}のページ"><span>${page+1}/${pages}</span>${icon(page===pages-1?'first':'chevronRight')}</button>`:''}</div>`;
   }).join('')}</section>`;
 }
-function fitMobileFlows() {
-  if(!window.matchMedia('(max-width: 720px)').matches||currentDialog||document.body.classList.contains('pwa-dialog-open'))return;
-  const flows=$('.mobile-flows');if(!flows)return;
-  const groups=$$('.mobile-flow-row',flows),style=getComputedStyle(flows),rowHeight=parseFloat(style.getPropertyValue('--flow-row-height'))||48,gap=parseFloat(style.getPropertyValue('--flow-gap'))||6;
-  const bottomPadding=parseFloat(getComputedStyle($('.workspace')).paddingBottom)||0;
-  const viewportHeight=Math.min(window.innerHeight,window.visualViewport?.height||window.innerHeight);
-  const flowTop=flows.getBoundingClientRect().top+window.scrollY;
-  const budget=Math.max(groups.length,Math.floor((viewportHeight-flowTop-bottomPadding+gap)/(rowHeight+gap)));
-  const rows={incoming:1,outgoing:1},needed=Object.fromEntries(groups.map(el=>[el.dataset.kind,Math.max(1,Math.ceil(Number(el.dataset.total)/2))]));
-  let remaining=budget-groups.length;
-  while(remaining>0){let added=false;for(const kind of ['outgoing','incoming'])if(remaining>0&&rows[kind]<(needed[kind]||1)){rows[kind]++;remaining--;added=true;}if(!added)break;}
-  if(groups.some(el=>rows[el.dataset.kind]!==ui.flow.rows[el.dataset.kind])){ui.flow.rows=rows;ui.flow.pages={incoming:0,outgoing:0};render();}
-}
-function scheduleMobileFit(){cancelAnimationFrame(mobileFitFrame);mobileFitFrame=requestAnimationFrame(fitMobileFlows);}
 function syncMobileNavigation() {
   const sidebar=$('.sidebar');if(!sidebar)return;
   const hidden=window.matchMedia('(max-width: 720px)').matches&&!ui.mobileNav;
@@ -236,10 +222,12 @@ function renderWorkspace() {
 }
 function render() {
   if(!library)return;
+  const previousFlowContext=ui.flow.context,incomingScroll=$('.mobile-flow-row[data-kind="incoming"] .mobile-flow-options')?.scrollLeft||0;
   $('#app').innerHTML=`<header class="app-header"><div class="brand">${iconButton('mobile-menu','ライブラリを開く','menu')}<span class="brand-mark">棋</span><div><div class="brand-name">定跡ノート<span>JOSEKI NOTE</span></div></div></div><div class="header-actions"><span class="save-status" data-status="${saveStatus}" aria-live="polite"></span><button class="button secondary" data-action="import" aria-label="読み込み" ${ui.quiz?'disabled':''}>${icon('upload')}<span class="desktop-label">読み込み</span></button><button class="button secondary" data-action="export" aria-label="書き出し" ${!currentBook()?'disabled':''}>${icon('download')}<span class="desktop-label">書き出し</span></button><button class="button primary" data-action="quiz-settings" aria-label="次の一手" ${!currentBook()?'disabled':''}>${icon('quiz')}<span>次の一手</span></button></div></header>${renderMobileToolbar()}<div class="app-shell">${renderSidebar()}${renderWorkspace()}</div>${ui.mobileNav?'<div class="sidebar-scrim" data-action="mobile-close"></div>':''}`;
   // Mobile button is deliberately a single compact control.
   const menu=$('[data-action="mobile-menu"]');menu?.classList.add('mobile-menu-button');
-  renderTree();updateSaveStatus();syncMobileNavigation();scheduleMobileFit();
+  renderTree();updateSaveStatus();syncMobileNavigation();
+  if(previousFlowContext===ui.flow.context){const incoming=$('.mobile-flow-row[data-kind="incoming"] .mobile-flow-options');if(incoming)incoming.scrollLeft=incomingScroll;}
 }
 function toast(message,kind='',duration=4000) {
   const el=$('#toast');clearTimeout(toast.timer);el.className=`visible ${kind}`;el.textContent=message;toast.timer=setTimeout(()=>el.classList.remove('visible'),duration);
@@ -255,7 +243,7 @@ function closeDialog() {
   $('#modal-root').innerHTML='';document.body.classList.remove('has-modal');currentDialog=null;
   if(kind==='mobile-note')render();
   const focus=lastFocus?.isConnected?lastFocus:(action?$(`.mobile-toolbar [data-action="${action}"]`):null)||$('.mobile-toolbar [data-action="mobile-more"]');
-  focus?.focus?.({preventScroll:true});scheduleMobileFit();
+  focus?.focus?.({preventScroll:true});
 }
 function folderOptions(selected=null,excluded=null) {
   const descendants=new Set(excluded?[excluded]:[]);let add=true;while(add){add=false;for(const f of library.folders)if(descendants.has(f.parentId)&&!descendants.has(f.id)){descendants.add(f.id);add=true;}}
@@ -399,7 +387,7 @@ async function handleAction(action,el) {
     case 'mobile-more':mobileMenuDialog();break;
     case 'mobile-moves':mobileMovesDialog();break;
     case 'mobile-pwa':$('.workspace-footer [data-pwa-action="settings"]')?.click();break;
-    case 'flow-page':{const kind=el.dataset.kind,pages=Number(el.dataset.pages);if(['incoming','outgoing'].includes(kind)&&pages>1){ui.flow.pages[kind]=(ui.flow.pages[kind]+1)%pages;render();$(`.mobile-flow-page[data-kind="${kind}"]`)?.focus({preventScroll:true});}break;}
+    case 'flow-page':{const pages=Number(el.dataset.pages);if(el.dataset.kind==='outgoing'&&pages>1){ui.flow.pages.outgoing=(ui.flow.pages.outgoing+1)%pages;render();$('.mobile-flow-page[data-kind="outgoing"]')?.focus({preventScroll:true});}break;}
     case 'close-dialog':closeDialog();break;
     case 'root-folder':ui.folderId=null;renderTree();break;
     case 'folder-toggle':{const id=el.dataset.id;ui.folderId=id;if(ui.expanded.has(id))ui.expanded.delete(id);else ui.expanded.add(id);storeView();renderTree();break;}
@@ -471,6 +459,7 @@ document.addEventListener('focusout',event=>{if(event.target.dataset?.nodeField)
 document.addEventListener('keydown',event=>{
   if(currentDialog){if(event.key==='Escape'){event.preventDefault();closeDialog();return;}if(event.key==='Tab'){const focusable=$$('button:not([disabled]),input:not([disabled]),select,textarea,a[href]',$('.modal'));const first=focusable[0],last=focusable.at(-1);if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}}return;}
   if(event.target.closest('input,textarea,select,[contenteditable]'))return;
+  if(['ArrowLeft','ArrowRight','Home','End'].includes(event.key)&&event.target.closest('.mobile-flow-row[data-kind="incoming"] .mobile-flow-options'))return;
   let action;if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='z')action='undo';else if(event.key==='ArrowLeft')action='back';else if(event.key==='ArrowRight')action='next';else if(event.key==='Home')action='first';else if(!event.ctrlKey&&!event.metaKey&&event.key.toLowerCase()==='f')action='flip';else if(!event.ctrlKey&&!event.metaKey&&event.key.toLowerCase()==='m')action='mark';
   if(action){event.preventDefault();handleAction(action,{}).catch(err=>toast(err.message,'error'));}
 });
@@ -484,8 +473,7 @@ document.addEventListener('drop',async event=>{
 });
 window.addEventListener('beforeunload',event=>{if(storageReady&&library&&saveStatus!=='saved'&&!recoveryProtected){event.preventDefault();event.returnValue='';}});
 window.addEventListener('pagehide',()=>{if(library&&saveStatus==='saving')persist(true);});
-window.addEventListener('resize',()=>{syncMobileNavigation();scheduleMobileFit();});
-window.visualViewport?.addEventListener('resize',scheduleMobileFit);
+window.addEventListener('resize',syncMobileNavigation);
 
 async function boot(){
   let demo=null;try{library=await Model.loadLibrary();}catch(err){library=Model.emptyLibrary();storageReady=false;saveStatus='error';toast(`保存データを開けませんでした。${err.message}`,'error',10000);}
