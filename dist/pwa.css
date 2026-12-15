@@ -1,0 +1,49 @@
+.pwa-dialog {
+  width: min(520px, calc(100vw - 32px));
+  max-height: calc(100dvh - 48px);
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  color: var(--ink);
+  background: var(--surface);
+  box-shadow: 0 22px 90px #142a3340;
+  overflow: auto;
+}
+.pwa-dialog::backdrop { background: #152b3c66; backdrop-filter: blur(3px); }
+body.pwa-dialog-open { overflow: hidden; }
+.pwa-dialog-header { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:20px 22px 12px; }
+.pwa-dialog-header h2 { margin:0; font-size:19px; }
+.pwa-close { border:0; background:transparent; width:36px; height:36px; border-radius:8px; font-size:26px; line-height:1; }
+.pwa-close:hover { background:var(--page); }
+.pwa-dialog-body { padding:0 22px 22px; }
+.pwa-status { margin:0 0 20px; }
+.pwa-status div { display:flex; align-items:center; justify-content:space-between; gap:12px; border-bottom:1px solid var(--line); padding:10px 0; font-size:14px; }
+.pwa-status dt { color:var(--muted); }
+.pwa-status dd { margin:0; text-align:right; }
+.pwa-status [data-ready="true"] { color:var(--green); font-weight:650; }
+.pwa-section + .pwa-section { margin-top:22px; }
+.pwa-section h3 { margin:0 0 9px; font-size:15px; }
+.pwa-section p { margin:8px 0; font-size:14px; line-height:1.8; }
+.pwa-section ol { margin:6px 0 12px; padding-left:1.6em; font-size:14px; line-height:1.9; }
+.pwa-section .pwa-muted { color:var(--muted); font-size:13px; }
+.pwa-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
+.pwa-message { border-radius:8px; background:var(--green-pale); padding:10px 12px; font-size:13px; margin:15px 0 0; }
+.pwa-message.error { color:var(--danger); background:#fff0ed; }
+.pwa-details { padding-top:16px; margin-top:20px; border-top:1px solid var(--line); font-size:13px; }
+.pwa-details summary { cursor:pointer; font-size:14px; color:var(--muted); }
+.pwa-details p { margin:10px 0; line-height:1.8; }
+.pwa-details .button { white-space:normal; text-align:left; }
+@media (max-width:540px) {
+  .pwa-dialog { max-height:calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 24px); }
+  .pwa-dialog-header { padding:17px 18px 10px; }
+  .pwa-dialog-body { padding:0 18px 20px; }
+  .pwa-actions .button { min-height:42px; }
+}
+@media (display-mode:standalone) {
+  body { padding-top:env(safe-area-inset-top); padding-right:env(safe-area-inset-right); padding-bottom:env(safe-area-inset-bottom); padding-left:env(safe-area-inset-left); }
+}
+@media (display-mode:standalone) and (max-width:720px) {
+  .sidebar { top:calc(64px + env(safe-area-inset-top)); padding-left:calc(17px + env(safe-area-inset-left)); padding-bottom:calc(22px + env(safe-area-inset-bottom)); }
+  .sidebar-scrim { top:calc(64px + env(safe-area-inset-top)); }
+}

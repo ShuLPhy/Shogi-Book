@@ -1,0 +1,11 @@
+{
+  "name": "joseki-notebook",
+  "version": "1.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "check": "node --check dist/js/app.js && node --check dist/js/pwa.js && node --check dist/sw.js",
+    "build": "node scripts/prepare-release.mjs"
+  }
+}
