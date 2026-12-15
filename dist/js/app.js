@@ -41,7 +41,8 @@ const button = (action,label,ico,cls='secondary',attrs='') => `<button type="but
 const iconButton = (action,label,ico,attrs='') => `<button type="button" class="icon-button" data-action="${action}" aria-label="${esc(label)}" title="${esc(label)}" ${attrs}>${icon(ico)}</button>`;
 const glyph = p => p.promoted ? ({P:'と',L:'杏',N:'圭',S:'全',B:'馬',R:'龍'}[p.kind] || Engine.PIECE_NAMES[p.kind]) : Engine.PIECE_NAMES[p.kind];
 let library, saveTimer, saveRevision=0, saveStatus='saved', recoveryProtected=false, storageReady=true, currentDialog=null, lastFocus=null;
-const ui = {bookId:null, folderId:null, path:[], flipped:false, selected:null, search:'', expanded:new Set(), mobileNav:false, undo:[], quiz:null, busy:false, pendingImport:null, pendingExport:null, editToken:null};
+const ui = {bookId:null, folderId:null, path:[], flipped:false, selected:null, search:'', expanded:new Set(), mobileNav:false, undo:[], quiz:null, busy:false, pendingImport:null, pendingExport:null, editToken:null, flow:{context:'',pages:{incoming:0,outgoing:0},rows:{incoming:1,outgoing:1}}};
+let mobileFitFrame=0;
 const currentBook = () => library.books.find(b => b.id === ui.bookId) || null;
 const currentKey = () => ui.path.at(-1) || currentBook()?.root;
 const currentNode = () => currentBook()?.nodes[currentKey()];
@@ -64,9 +65,11 @@ function snapshot() {
   if(ui.undo.length>12) ui.undo.shift();
 }
 function updateSaveStatus() {
-  const el=$('.save-status'); if(!el)return;
-  el.dataset.status=saveStatus;
-  el.innerHTML=icon(saveStatus==='saved'?'check':saveStatus==='error'?'info':'save')+`<span>${saveStatus==='saved'?'保存済み':saveStatus==='error'?'保存できません':'保存中…'}</span>`;
+  for(const el of $$('.save-status')) {
+    el.dataset.status=saveStatus;
+    el.innerHTML=icon(saveStatus==='saved'?'check':saveStatus==='error'?'info':'save')+`<span>${saveStatus==='saved'?'保存済み':saveStatus==='error'?'保存できません':'保存中…'}</span>`;
+  }
+  $('.mobile-toolbar [data-action="mobile-more"]')?.classList.toggle('save-error',saveStatus==='error');
 }
 function persist(immediate=false) {
   if(!storageReady) return;
@@ -126,7 +129,7 @@ function renderSidebar() {
 function renderHands(position,side) {
   const current=position.turn===side;const name=side==='b'?'先手':'後手';
   const pieces=['R','B','G','S','N','L','P'].filter(k=>position.hands[side][k]>0);
-  return `<div class="hands ${current?'current-hand':''}"><span class="hand-label"><i class="side-dot ${side==='b'?'black':'white'}"></i>${name}の持ち駒</span><div class="hand-pieces">${pieces.length?pieces.map(kind=>`<button type="button" class="hand-piece ${ui.selected?.drop===kind&&current?'active':''}" data-action="hand" data-kind="${kind}" ${!current?'disabled':''} aria-label="${name}の${Engine.PIECE_NAMES[kind]}${position.hands[side][kind]}枚">${Engine.PIECE_NAMES[kind]}${position.hands[side][kind]>1?`<span>${position.hands[side][kind]}</span>`:''}</button>`).join(''):'<span class="muted">なし</span>'}</div></div>`;
+  return `<div class="hands ${current?'current-hand':''}" aria-label="${name}の持ち駒${current?'・手番':''}"><span class="hand-label"><span class="hand-label-full"><i class="side-dot ${side==='b'?'black':'white'}"></i>${name}の持ち駒</span><span class="hand-label-short" title="${name}${current?'番':''}">${side==='b'?'▲':'△'}${current?`<span class="hand-ply">${ui.path.length-1}手</span>`:''}</span></span><div class="hand-pieces">${pieces.length?pieces.map(kind=>`<button type="button" class="hand-piece ${ui.selected?.drop===kind&&current?'active':''}" data-action="hand" data-kind="${kind}" ${!current?'disabled':''} aria-label="${name}の${Engine.PIECE_NAMES[kind]}${position.hands[side][kind]}枚">${Engine.PIECE_NAMES[kind]}${position.hands[side][kind]>1?`<span>${position.hands[side][kind]}</span>`:''}</button>`).join(''):'<span class="muted">なし</span>'}</div></div>`;
 }
 function renderBoard(book,key) {
   const node=book.nodes[key],pos=Engine.createPosition(node.sfen),moves=Engine.legalMoves(pos),prev=previousMove(book),selected=ui.selected;
@@ -155,14 +158,72 @@ function renderMoves(book,key,quizAnswer=false) {
   const edges=book.edges[key]||[];
   return `<section class="panel moves-panel"><div class="panel-heading"><div class="panel-title">${icon('branch')}<h2>${quizAnswer?'登録済みの正解手':'次の指し手'}</h2></div><span class="count-badge">${edges.length}手</span></div><div class="move-list">${edges.length?edges.map((e,index)=>{const n=book.nodes[e.to],merged=Model.incomingEdges(book,e.to).length>1;return `<div class="move-row"><button class="move-choice" data-action="${quizAnswer?'quiz-explore':'edge'}" data-index="${index}"><span class="move-number">${index+1}</span><span class="move-name">${esc(moveLabel(book,key,e.usi,ui.path))}</span><span class="move-eval">${n.score===null?'—':`${n.score>0?'+':''}${n.score}`}</span>${merged?'<span class="merge-dot" title="この手の先で別の経路と合流">◆</span>':''}${icon('chevronRight')}</button>${!quizAnswer?`<div class="move-tools">${iconButton('edge-up','候補の順序を上げる','chevronUp',`data-index="${index}" ${index===0?'disabled':''}`)}${iconButton('edge-down','候補の順序を下げる','chevronDown',`data-index="${index}" ${index===edges.length-1?'disabled':''}`)}${iconButton('edge-delete','この指し手を削除','close',`data-index="${index}"`)}</div>`:''}</div>`;}).join(''):'<div class="empty-state compact">指し手が未登録です</div>'}</div></section>`;
 }
+function renderMobileToolbar() {
+  const book=currentBook(),key=currentKey(),node=book?.nodes[key],q=ui.quiz;
+  return `<nav class="mobile-toolbar" aria-label="盤面の操作">${iconButton('mobile-menu',ui.mobileNav?'ライブラリを閉じる':'ライブラリを開く','folder',`aria-expanded="${ui.mobileNav}"`)}${iconButton('back','戻る','chevronLeft',!book||q||ui.path.length<=1?'disabled':'')}${iconButton(q?'quiz-next':'next',q?'次の問題':'進む',q?'quiz':'chevronRight',!book||(!q&&!book.edges[key]?.length)?'disabled':'')}<button type="button" class="icon-button mobile-mark ${node?.marked?'is-marked':''}" data-action="mark" role="checkbox" aria-checked="${!!node?.marked}" aria-label="この局面を出題にチェック" title="出題にチェック" ${!book||q?'disabled':''}><span class="checkbox-mark">${node?.marked?icon('check'):''}</span></button>${iconButton('mobile-note','局面メモを開く','edit',!book||(q&&!q.revealed)?'disabled':'')}${iconButton('flip','盤面を反転','flip',`aria-pressed="${ui.flipped}" ${!book?'disabled':''}`)}${iconButton('mobile-more','メニュー','more')}</nav>`;
+}
+function renderMobileFlows(book,key) {
+  if(ui.quiz&&!ui.quiz.revealed)return '';
+  const context=`${book.id}:${key}:${ui.quiz?'quiz':'edit'}`;
+  if(ui.flow.context!==context)ui.flow={context,pages:{incoming:0,outgoing:0},rows:{incoming:1,outgoing:1}};
+  const groups=ui.quiz?['outgoing']:['incoming','outgoing'];
+  return `<section class="mobile-flows" aria-label="経路と次の指し手">${groups.map(kind=>{
+    const incoming=kind==='incoming',items=incoming?Model.incomingEdges(book,key):(book.edges[key]||[]),size=ui.flow.rows[kind]*2,pages=Math.max(1,Math.ceil(items.length/size));
+    const page=ui.flow.pages[kind]=Math.min(ui.flow.pages[kind],pages-1),start=page*size,label=incoming?'この局面への経路':'次の指し手';
+    const choices=items.slice(start,start+size).map((edge,offset)=>{
+      const index=start+offset,path=incoming?(Model.findPath(book,edge.from,{avoid:key})||Model.findPath(book,edge.from)):ui.path;
+      const name=moveLabel(book,incoming?edge.from:key,edge.usi,path),current=incoming&&ui.path.at(-2)===edge.from;
+      const score=!incoming?book.nodes[edge.to].score:null,merged=!incoming&&Model.incomingEdges(book,edge.to).length>1;
+      const detail=incoming?routeLabel(book,path,2):(score===null?'—':`${score>0?'+':''}${score}`);
+      const accessible=incoming?`${name}の前へ。${routeLabel(book,path)}${current?'。今の経路':''}`:`${name}${score===null?'':`、評価値 ${score}`}${merged?'、合流先':''}`;
+      return `<button type="button" class="mobile-flow-option ${current?'current':''}" data-action="${incoming?'incoming':ui.quiz?'quiz-explore':'edge'}" data-index="${index}" aria-label="${esc(accessible)}" ${current?'aria-current="step"':''}><span class="flow-move">${esc(name)}${merged?'<span class="merge-dot">◆</span>':''}</span><span class="${incoming?'flow-route':'flow-score'}">${esc(detail)}</span></button>`;
+    }).join('');
+    return `<div class="mobile-flow-row" data-kind="${kind}" data-total="${items.length}" data-page-size="${size}"><h2 class="mobile-flow-label" aria-label="${label}">${incoming?'前':'次'}<span>${items.length}</span></h2><div class="mobile-flow-options">${choices||`<span class="mobile-flow-empty">${incoming?'初期局面':'候補なし'}</span>`}</div>${pages>1?`<button type="button" class="mobile-flow-page" data-action="flow-page" data-kind="${kind}" data-pages="${pages}" aria-label="${label}の${page===pages-1?'先頭':'次'}のページ" title="${page===pages-1?'先頭':'次'}のページ"><span>${page+1}/${pages}</span>${icon(page===pages-1?'first':'chevronRight')}</button>`:''}</div>`;
+  }).join('')}</section>`;
+}
+function fitMobileFlows() {
+  if(!window.matchMedia('(max-width: 720px)').matches||currentDialog||document.body.classList.contains('pwa-dialog-open'))return;
+  const flows=$('.mobile-flows');if(!flows)return;
+  const groups=$$('.mobile-flow-row',flows),style=getComputedStyle(flows),rowHeight=parseFloat(style.getPropertyValue('--flow-row-height'))||48,gap=parseFloat(style.getPropertyValue('--flow-gap'))||6;
+  const bottomPadding=parseFloat(getComputedStyle($('.workspace')).paddingBottom)||0;
+  const viewportHeight=Math.min(window.innerHeight,window.visualViewport?.height||window.innerHeight);
+  const flowTop=flows.getBoundingClientRect().top+window.scrollY;
+  const budget=Math.max(groups.length,Math.floor((viewportHeight-flowTop-bottomPadding+gap)/(rowHeight+gap)));
+  const rows={incoming:1,outgoing:1},needed=Object.fromEntries(groups.map(el=>[el.dataset.kind,Math.max(1,Math.ceil(Number(el.dataset.total)/2))]));
+  let remaining=budget-groups.length;
+  while(remaining>0){let added=false;for(const kind of ['outgoing','incoming'])if(remaining>0&&rows[kind]<(needed[kind]||1)){rows[kind]++;remaining--;added=true;}if(!added)break;}
+  if(groups.some(el=>rows[el.dataset.kind]!==ui.flow.rows[el.dataset.kind])){ui.flow.rows=rows;ui.flow.pages={incoming:0,outgoing:0};render();}
+}
+function scheduleMobileFit(){cancelAnimationFrame(mobileFitFrame);mobileFitFrame=requestAnimationFrame(fitMobileFlows);}
+function syncMobileNavigation() {
+  const sidebar=$('.sidebar');if(!sidebar)return;
+  const hidden=window.matchMedia('(max-width: 720px)').matches&&!ui.mobileNav;
+  sidebar.inert=hidden;
+  if(hidden)sidebar.setAttribute('aria-hidden','true');else sidebar.removeAttribute('aria-hidden');
+}
+function mobileNoteDialog() {
+  const book=currentBook();if(!book||(ui.quiz&&!ui.quiz.revealed))return;
+  openDialog('局面メモ',renderNote(book,currentKey(),true),{footer:button('close-dialog','閉じる',null,'primary')});
+  currentDialog.kind='mobile-note';
+}
+function mobileMovesDialog() {
+  const book=currentBook();if(!book||ui.quiz)return;
+  openDialog('候補手の編集',renderMoves(book,currentKey()),{footer:button('close-dialog','閉じる',null,'primary')});
+  currentDialog.kind='mobile-moves';
+}
+function mobileMenuDialog() {
+  const book=currentBook(),q=ui.quiz,disabled=!book||q?'disabled':'';
+  openDialog('メニュー',`<div class="mobile-menu-status"><span class="save-status" data-status="${saveStatus}"></span></div><div class="mobile-action-grid">${button('import','読み込み','upload','secondary',q?'disabled':'')}${button('export','書き出し','download','secondary',!book?'disabled':'')}${button(q?'quiz-end':'quiz-settings',q?'復習を終了':'次の一手','quiz','secondary',!book?'disabled':'')}${button('export-diagram','分岐図を出力','file','secondary',disabled)}${button('first','初期局面','first','secondary',disabled)}${button('mobile-moves','候補手の編集','branch','secondary',disabled)}${button('undo','元に戻す','undo','secondary',q||!ui.undo.length?'disabled':'')}${button('book-settings','定跡帳の設定','book','secondary',disabled)}${button('backup','バックアップ','save','secondary')}${button('mobile-pwa','アプリ・オフライン','info','secondary')}${button('help','使い方','info','secondary')}${q?button('quiz-edit','この局面を編集','edit','secondary'):button('new-book','定跡帳を作成','plus','secondary')}</div>`,{footer:button('close-dialog','閉じる',null,'secondary')});
+  currentDialog.kind='mobile-menu';updateSaveStatus();
+}
 function renderQuiz(book,key) {
   const q=ui.quiz;
-  return `<section class="panel quiz-card"><div class="panel-heading"><div class="panel-title">${icon('quiz')}<h2>次の一手</h2></div><span class="count-badge">${q.number}問目</span></div><div class="panel-body"><div class="quiz-progress">${q.onlyMarked?icon('check')+'チェックした局面から':'登録した局面から'}<span>${q.pool.length}局面</span></div><h3 class="quiz-question">この局面、どう指しますか？</h3>${q.feedback?`<div class="quiz-feedback ${q.feedback.correct?'correct':'incorrect'}">${icon(q.feedback.correct?'check':'info')}${esc(q.feedback.text)}</div>`:''}<div class="quiz-actions">${button('quiz-reveal',q.revealed?'正解を表示しています':'答えを見る','search','secondary',q.revealed?'disabled':'')}${button('quiz-next','次の問題','quiz','primary')}</div><button class="text-button" data-action="quiz-edit">この局面を編集する</button></div></section>${q.revealed?renderMoves(book,key,true):''}`;
+  return `<section class="panel quiz-card ${q.revealed?'answer-visible':''}"><div class="panel-heading"><div class="panel-title">${icon('quiz')}<h2>次の一手</h2></div><span class="count-badge">${q.number}問目</span></div><div class="panel-body"><div class="quiz-progress">${q.onlyMarked?icon('check')+'チェックした局面から':'登録した局面から'}<span>${q.pool.length}局面</span></div><h3 class="quiz-question">この局面、どう指しますか？</h3>${q.feedback?`<div class="quiz-feedback ${q.feedback.correct?'correct':'incorrect'}">${icon(q.feedback.correct?'check':'info')}${esc(q.feedback.text)}</div>`:''}<div class="quiz-actions">${button('quiz-reveal',q.revealed?(q.feedback?.correct?'正解':'答え'):'答えを見る','search','secondary',q.revealed?'disabled':'')}${button('quiz-next','次の問題','quiz','primary')}</div><button class="text-button" data-action="quiz-edit">この局面を編集する</button></div></section>${q.revealed?renderMoves(book,key,true):''}`;
 }
-function renderNote(book,key) {
+function renderNote(book,key,inDialog=false) {
   const n=book.nodes[key],q=ui.quiz;
   if(q&&!q.revealed)return '';
-  return `<section class="note-card"><div class="note-heading"><div class="panel-title">${icon('edit')}<h2>局面メモ</h2></div><label class="score-field" title="正の値は先手有利、負の値は後手有利"><span>評価値</span><input id="position-score" type="number" step="50" placeholder="未設定" value="${n.score===null?'':esc(n.score)}" aria-label="局面の評価値（正は先手有利）" ${q?'readonly':''}></label></div><textarea class="note-input" id="position-comment" placeholder="狙い、注意点、覚えておきたい変化など…" aria-label="局面コメント" ${q?'readonly':''}>${esc(n.comment)}</textarea></section>`;
+  return `<section class="note-card ${inDialog?'mobile-note-dialog':''}"><div class="note-heading"><div class="panel-title">${icon('edit')}<h2>局面メモ</h2></div><label class="score-field" title="正の値は先手有利、負の値は後手有利"><span>評価値</span><input id="${inDialog?'mobile-':''}position-score" data-node-field="score" type="number" step="50" placeholder="未設定" value="${n.score===null?'':esc(n.score)}" aria-label="局面の評価値（正は先手有利）" ${q?'readonly':''}></label></div><textarea class="note-input" id="${inDialog?'mobile-':''}position-comment" data-node-field="comment" placeholder="狙い、注意点、覚えておきたい変化など…" aria-label="局面コメント" ${q?'readonly':''}>${esc(n.comment)}</textarea></section>`;
 }
 function renderWorkspaceFooter() {
   return `<footer class="workspace-footer"><button class="text-button" data-pwa-action="settings">アプリ・オフライン</button><button class="text-button" data-action="help">使い方と保存について</button></footer>`;
@@ -171,14 +232,14 @@ function renderWorkspace() {
   const book=currentBook();
   if(!book)return `<main class="workspace"><div class="library-empty">${icon('book')}<h1>定跡帳がありません</h1><div>${button('new-book','定跡帳を作成','plus','primary')}${button('import','ファイルを読み込む','upload')}</div></div>${renderWorkspaceFooter()}</main>`;
   const key=currentKey(),q=ui.quiz,folds=folderPath(book.folderId);
-  return `<main class="workspace"><div class="workspace-head"><nav class="breadcrumbs" aria-label="現在のフォルダ"><span>自分の定跡</span>${folds.map(f=>`${icon('chevronRight')}<button data-action="reveal-folder" data-id="${esc(f.id)}">${esc(f.name)}</button>`).join('')}</nav><div class="title-line"><h1>${esc(book.title)}</h1><div class="book-actions">${button('export-diagram','分岐図を出力','file','ghost small',q?'disabled':'')}${iconButton('book-settings','定跡帳の設定','more',q?'disabled':'')}</div></div><div class="book-meta"><span>${localeCount(Object.keys(book.nodes).length)} 局面</span><i>·</i><span>${localeCount(edgeCount(book))} 手</span><i>·</i><span>${icon('check')} ${markedCount(book)} 局面をチェック</span>${ui.undo.length&&!q?`<button class="undo-button" data-action="undo">${icon('undo')}元に戻す</button>`:''}</div></div>${!storageReady?'<div class="error-box">保存データを開けなかったため自動保存を停止しています。JSONバックアップを読み込み直してください。</div>':''}${q?`<div class="quiz-banner"><div>${icon('quiz')}<strong>復習モード</strong></div>${button('quiz-end','復習を終了','close','ghost small')}</div>`:''}<div class="work-grid"><div class="board-column">${renderBoard(book,key)}${renderNote(book,key)}</div><div class="right-column">${q?renderQuiz(book,key):renderIncoming(book,key)+renderMoves(book,key)}</div></div>${renderWorkspaceFooter()}</main>`;
+  return `<main class="workspace has-book ${q?'is-quiz':''}"><div class="workspace-head"><nav class="breadcrumbs" aria-label="現在のフォルダ"><span>自分の定跡</span>${folds.map(f=>`${icon('chevronRight')}<button data-action="reveal-folder" data-id="${esc(f.id)}">${esc(f.name)}</button>`).join('')}</nav><div class="title-line"><h1>${esc(book.title)}</h1><div class="book-actions">${button('export-diagram','分岐図を出力','file','ghost small',q?'disabled':'')}${iconButton('book-settings','定跡帳の設定','more',q?'disabled':'')}</div></div><div class="book-meta"><span>${localeCount(Object.keys(book.nodes).length)} 局面</span><i>·</i><span>${localeCount(edgeCount(book))} 手</span><i>·</i><span>${icon('check')} ${markedCount(book)} 局面をチェック</span>${ui.undo.length&&!q?`<button class="undo-button" data-action="undo">${icon('undo')}元に戻す</button>`:''}</div></div>${!storageReady?'<div class="error-box">保存データを開けなかったため自動保存を停止しています。JSONバックアップを読み込み直してください。</div>':''}${q?`<div class="quiz-banner"><div>${icon('quiz')}<strong>復習モード</strong></div>${button('quiz-end','復習を終了','close','ghost small')}</div>`:''}<div class="work-grid"><div class="board-column">${renderBoard(book,key)}${renderNote(book,key)}</div><div class="right-column">${q?renderQuiz(book,key):renderIncoming(book,key)+renderMoves(book,key)}</div>${renderMobileFlows(book,key)}</div>${renderWorkspaceFooter()}</main>`;
 }
 function render() {
   if(!library)return;
-  $('#app').innerHTML=`<header class="app-header"><div class="brand">${iconButton('mobile-menu','ライブラリを開く','menu')}<span class="brand-mark">棋</span><div><div class="brand-name">定跡ノート<span>JOSEKI NOTE</span></div></div></div><div class="header-actions"><span class="save-status" data-status="${saveStatus}" aria-live="polite"></span><button class="button secondary" data-action="import" aria-label="読み込み" ${ui.quiz?'disabled':''}>${icon('upload')}<span class="desktop-label">読み込み</span></button><button class="button secondary" data-action="export" aria-label="書き出し" ${!currentBook()?'disabled':''}>${icon('download')}<span class="desktop-label">書き出し</span></button><button class="button primary" data-action="quiz-settings" aria-label="次の一手" ${!currentBook()?'disabled':''}>${icon('quiz')}<span>次の一手</span></button></div></header><div class="app-shell">${renderSidebar()}${renderWorkspace()}</div>${ui.mobileNav?'<div class="sidebar-scrim" data-action="mobile-close"></div>':''}`;
+  $('#app').innerHTML=`<header class="app-header"><div class="brand">${iconButton('mobile-menu','ライブラリを開く','menu')}<span class="brand-mark">棋</span><div><div class="brand-name">定跡ノート<span>JOSEKI NOTE</span></div></div></div><div class="header-actions"><span class="save-status" data-status="${saveStatus}" aria-live="polite"></span><button class="button secondary" data-action="import" aria-label="読み込み" ${ui.quiz?'disabled':''}>${icon('upload')}<span class="desktop-label">読み込み</span></button><button class="button secondary" data-action="export" aria-label="書き出し" ${!currentBook()?'disabled':''}>${icon('download')}<span class="desktop-label">書き出し</span></button><button class="button primary" data-action="quiz-settings" aria-label="次の一手" ${!currentBook()?'disabled':''}>${icon('quiz')}<span>次の一手</span></button></div></header>${renderMobileToolbar()}<div class="app-shell">${renderSidebar()}${renderWorkspace()}</div>${ui.mobileNav?'<div class="sidebar-scrim" data-action="mobile-close"></div>':''}`;
   // Mobile button is deliberately a single compact control.
   const menu=$('[data-action="mobile-menu"]');menu?.classList.add('mobile-menu-button');
-  renderTree();updateSaveStatus();
+  renderTree();updateSaveStatus();syncMobileNavigation();scheduleMobileFit();
 }
 function toast(message,kind='',duration=4000) {
   const el=$('#toast');clearTimeout(toast.timer);el.className=`visible ${kind}`;el.textContent=message;toast.timer=setTimeout(()=>el.classList.remove('visible'),duration);
@@ -189,7 +250,13 @@ function openDialog(title,body,{submit='保存する',onSubmit=null,wide=false,f
   $('#modal-root').innerHTML=`<div class="modal-backdrop"><form class="modal ${wide?'wide':''}" role="dialog" aria-modal="true" aria-labelledby="dialog-title"><div class="modal-header"><h2 id="dialog-title">${esc(title)}</h2>${iconButton('close-dialog','閉じる','close')}</div><div class="modal-body">${body}<div class="dialog-error" role="alert"></div></div><div class="modal-footer">${footer??`${button('close-dialog','キャンセル',null,'secondary')}${onSubmit?`<button type="submit" class="button primary">${esc(submit)}</button>`:''}`}</div></form></div>`;
   requestAnimationFrame(()=>{const focus=$('[autofocus]',$('#modal-root'))||$('input,select,textarea,button',$('#modal-root'));focus?.focus();});
 }
-function closeDialog() {$('#modal-root').innerHTML='';document.body.classList.remove('has-modal');currentDialog=null;lastFocus?.focus?.();}
+function closeDialog() {
+  const kind=currentDialog?.kind,action=lastFocus?.dataset?.action;
+  $('#modal-root').innerHTML='';document.body.classList.remove('has-modal');currentDialog=null;
+  if(kind==='mobile-note')render();
+  const focus=lastFocus?.isConnected?lastFocus:(action?$(`.mobile-toolbar [data-action="${action}"]`):null)||$('.mobile-toolbar [data-action="mobile-more"]');
+  focus?.focus?.({preventScroll:true});scheduleMobileFit();
+}
 function folderOptions(selected=null,excluded=null) {
   const descendants=new Set(excluded?[excluded]:[]);let add=true;while(add){add=false;for(const f of library.folders)if(descendants.has(f.parentId)&&!descendants.has(f.id)){descendants.add(f.id);add=true;}}
   return `<option value="">自分の定跡</option>`+library.folders.filter(f=>!descendants.has(f.id)).map(f=>`<option value="${esc(f.id)}" ${f.id===selected?'selected':''}>${esc(folderName(f.id))}</option>`).join('');
@@ -321,11 +388,18 @@ function endQuiz(restore=true){const before=ui.quiz?.before;ui.quiz=null;ui.sele
 function helpDialog(){openDialog('定跡ノートの使い方',`<div class="help-sections"><h3>手順を登録する</h3><p>盤上の駒を選び、移動先を押します。「戻る」で戻って別の手を指すと、候補手が増えます。同じ局面は自動で合流し、コメントと続きが共有されます。</p><h3>合流前の経路を選ぶ</h3><p>「この局面への経路」に、直接つながる直前の手が並びます。経路を押すと、その手を指す前の局面へ戻れます。</p><h3>覚えたい局面だけ復習する</h3><p>盤上の「出題にチェック」をオンにし、「次の一手」でチェックした局面のみを選びます。次の指し手が未登録の局面は出題されません。</p><h3>フォルダで整理する</h3><p>フォルダ名を / で区切って、階層をまとめて作れます。定跡帳とフォルダはドラッグ、または設定画面から移動できます。</p><h3>PDF・棋譜・バックアップ</h3><p>「分岐図を出力」から、全体または表示中の局面以降をPDF・テキストにできます。合流と循環は局面番号を参照します。KIFは棋譜交換用、JSONは出題チェックやフォルダも残す完全バックアップ用です。</p><h3>保存について</h3><p>データはこのブラウザのIndexedDBに自動保存されます。他の端末や別ブラウザとは同期されません。ブラウザのデータを消す前に、ライブラリ全体のJSONを保存してください。評価値は手動入力で、自動解析エンジンは搭載していません。</p><h3>キーボード</h3><p>←：戻る　→：先頭の候補へ　Home：初期局面<br>F：盤面反転　M：出題チェック　Ctrl / ⌘ + Z：操作を元に戻す</p><p class="help-text">千日手・連続王手の終局判定は行いません。PDFは画像方式のため、文字検索にはテキスト版をご利用ください。</p></div>`,{wide:true,footer:button('close-dialog','閉じる',null,'primary')});}
 
 async function handleAction(action,el) {
-  const book=currentBook(),key=currentKey(),index=Number(el?.dataset.index),edge=book?.edges[key]?.[index];
+  const book=currentBook(),key=currentKey(),index=Number(el?.dataset?.index),edge=book?.edges[key]?.[index];
   if(ui.busy&&action!=='close-dialog')return;
+  const moveEditor=currentDialog?.kind==='mobile-moves';
+  if(action!=='close-dialog'&&(currentDialog?.kind==='mobile-menu'||moveEditor))closeDialog();
   switch(action) {
     case 'mobile-menu':ui.mobileNav=!ui.mobileNav;render();break;
     case 'mobile-close':ui.mobileNav=false;render();break;
+    case 'mobile-note':mobileNoteDialog();break;
+    case 'mobile-more':mobileMenuDialog();break;
+    case 'mobile-moves':mobileMovesDialog();break;
+    case 'mobile-pwa':$('.workspace-footer [data-pwa-action="settings"]')?.click();break;
+    case 'flow-page':{const kind=el.dataset.kind,pages=Number(el.dataset.pages);if(['incoming','outgoing'].includes(kind)&&pages>1){ui.flow.pages[kind]=(ui.flow.pages[kind]+1)%pages;render();$(`.mobile-flow-page[data-kind="${kind}"]`)?.focus({preventScroll:true});}break;}
     case 'close-dialog':closeDialog();break;
     case 'root-folder':ui.folderId=null;renderTree();break;
     case 'folder-toggle':{const id=el.dataset.id;ui.folderId=id;if(ui.expanded.has(id))ui.expanded.delete(id);else ui.expanded.add(id);storeView();renderTree();break;}
@@ -347,7 +421,7 @@ async function handleAction(action,el) {
     case 'next':if(!ui.quiz&&book?.edges[key]?.length)navigate([...ui.path,book.edges[key][0].to]);break;
     case 'edge':if(edge&&!ui.quiz)navigate([...ui.path,edge.to]);break;
     case 'incoming':{if(ui.quiz)break;const incoming=Model.incomingEdges(book,key)[index];if(incoming){const path=Model.findPath(book,incoming.from,{avoid:key})||Model.findPath(book,incoming.from);if(path)navigate(path);}break;}
-    case 'edge-up':case 'edge-down':if(edge&&!ui.quiz){snapshot();Model.moveEdge(book,key,edge.usi,action==='edge-up'?-1:1);changed();}break;
+    case 'edge-up':case 'edge-down':if(edge&&!ui.quiz){snapshot();Model.moveEdge(book,key,edge.usi,action==='edge-up'?-1:1);changed();if(moveEditor)mobileMovesDialog();}break;
     case 'edge-delete':if(edge&&!ui.quiz)confirmDialog('指し手を削除',`「${moveLabel(book,key,edge.usi,ui.path)}」を削除します。他の経路からたどれる合流先は残ります。この局面からの候補手の削除は、すべての到達経路に反映されます。`,()=>{snapshot();Model.removeEdge(book,key,edge.usi);ui.path=validPath(book,ui.path);changed('指し手を削除しました。');});break;
     case 'undo':{if(!ui.undo.length||ui.quiz)return;const old=ui.undo.pop();library=old.library;ui.bookId=old.bookId;ui.folderId=old.folderId;ui.path=old.path;ui.selected=null;changed('直前の変更を元に戻しました。');break;}
     case 'import':importDialog();break;
@@ -380,9 +454,9 @@ document.addEventListener('submit',async event=>{
 document.addEventListener('input',event=>{
   const el=event.target;
   if(el.id==='book-search'){ui.search=el.value;renderTree();return;}
-  if(el.id==='position-comment'||el.id==='position-score'){
+  if(el.dataset.nodeField==='comment'||el.dataset.nodeField==='score'){
     if(ui.quiz)return;const token=`${ui.bookId}:${currentKey()}:${el.id}`;if(ui.editToken!==token){snapshot();ui.editToken=token;}
-    const patch=el.id==='position-comment'?{comment:el.value}:{score:el.value.trim()===''?null:Number(el.value)};
+    const patch=el.dataset.nodeField==='comment'?{comment:el.value}:{score:el.value.trim()===''?null:Number(el.value)};
     if(patch.score!==undefined&&patch.score!==null&&!Number.isFinite(patch.score))return;
     Model.setNodeMeta(currentBook(),currentKey(),patch);changed(null,false);return;
   }
@@ -393,7 +467,7 @@ document.addEventListener('change',event=>{
   if(el.id==='export-format')renderExportOptions();
   if(el.closest('.quiz-settings'))updateQuizCount();
 });
-document.addEventListener('focusout',event=>{if(['position-comment','position-score'].includes(event.target.id))ui.editToken=null;});
+document.addEventListener('focusout',event=>{if(event.target.dataset?.nodeField)ui.editToken=null;});
 document.addEventListener('keydown',event=>{
   if(currentDialog){if(event.key==='Escape'){event.preventDefault();closeDialog();return;}if(event.key==='Tab'){const focusable=$$('button:not([disabled]),input:not([disabled]),select,textarea,a[href]',$('.modal'));const first=focusable[0],last=focusable.at(-1);if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}}return;}
   if(event.target.closest('input,textarea,select,[contenteditable]'))return;
@@ -410,6 +484,8 @@ document.addEventListener('drop',async event=>{
 });
 window.addEventListener('beforeunload',event=>{if(storageReady&&library&&saveStatus!=='saved'&&!recoveryProtected){event.preventDefault();event.returnValue='';}});
 window.addEventListener('pagehide',()=>{if(library&&saveStatus==='saving')persist(true);});
+window.addEventListener('resize',()=>{syncMobileNavigation();scheduleMobileFit();});
+window.visualViewport?.addEventListener('resize',scheduleMobileFit);
 
 async function boot(){
   let demo=null;try{library=await Model.loadLibrary();}catch(err){library=Model.emptyLibrary();storageReady=false;saveStatus='error';toast(`保存データを開けませんでした。${err.message}`,'error',10000);}
