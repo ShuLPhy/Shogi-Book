@@ -1,12 +1,12 @@
 /* All app files belong to one release. scripts/prepare-release.mjs stamps this value. */
-const CACHE_REVISION = 'd0e2a3676f0380336f0f';
+const CACHE_REVISION = '330a896bf3408c9a5bdc';
 const BASE = new URL('./', self.location.href);
 const CACHE_PREFIX = `joseki-note:${encodeURIComponent(BASE.pathname)}:`;
 const CACHE_NAME = CACHE_PREFIX + CACHE_REVISION;
 const ASSETS = [
   'index.html', 'styles.css', 'pwa.css', 'favicon.svg', 'manifest.webmanifest',
   'js/app.js', 'js/engine.js', 'js/model.js', 'js/kif.js', 'js/seed.js',
-  'js/graph-export.js', 'js/pwa.js',
+  'js/graph-export.js', 'js/graph-report.js', 'js/graph-layout.js', 'js/pwa.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png',
   'icons/apple-touch-icon.png',
 ].map(path => new URL(path, BASE).href);
