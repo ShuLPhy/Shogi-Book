@@ -58,6 +58,41 @@ function bookById(library, bookId) {
   return book;
 }
 
+function directoryOrder(value) {
+  if (value === undefined) return undefined;
+  if (!Number.isSafeInteger(value) || value < 0) fail('フォルダ・定跡の並び順が不正です。');
+  return value;
+}
+
+function setDirectoryOrder(entries) {
+  entries.forEach(({ item }, index) => { item.order = index; });
+}
+
+function libraryItem(library, entry) {
+  if (!record(entry) || !validId(entry.id) || !['folder', 'book'].includes(entry.kind)) {
+    fail('移動するフォルダ・定跡の指定が不正です。');
+  }
+  return {
+    kind: entry.kind,
+    item: entry.kind === 'folder' ? folderById(library, entry.id) : bookById(library, entry.id),
+  };
+}
+
+function parentOf({ kind, item }) {
+  return kind === 'folder' ? item.parentId : item.folderId;
+}
+
+function assertFolderDestination(library, folder, parentId) {
+  let parent = folderById(library, parentId);
+  const seen = new Set([folder.id]);
+  while (parent) {
+    if (seen.has(parent.id)) fail('自分自身や子フォルダの中には移動できません。');
+    seen.add(parent.id);
+    parent = folderById(library, parent.parentId);
+  }
+  assertSiblingName(library, folder.name, parentId, folder.id);
+}
+
 function assertSiblingName(library, name, parentId, exceptId = null) {
   if (library.folders.some(folder => folder.id !== exceptId
       && folder.parentId === parentId && folder.name === name)) {
@@ -98,9 +133,9 @@ function positionFromNode(node, key) {
   return position;
 }
 
-function reachableKeys(book, edges = book.edges) {
-  const visited = new Set([book.root]);
-  const queue = [book.root];
+function reachableKeys(book, edges = book.edges, root = book.root) {
+  const visited = new Set([root]);
+  const queue = [root];
   for (let cursor = 0; cursor < queue.length; cursor++) {
     for (const edge of edges[queue[cursor]] || []) {
       if (own(book.nodes, edge.to) && !visited.has(edge.to)) {
@@ -137,11 +172,52 @@ export function emptyLibrary() {
   return { format: LIBRARY_FORMAT, version: 2, folders: [], books: [], activeBookId: null };
 }
 
+/** Mixed sibling order; legacy entries keep their original folders-then-books order. */
+export function directoryItems(library, parentId = null) {
+  folderById(library, parentId);
+  const entries = [
+    ...library.folders.filter(item => item.parentId === parentId).map(item => ({ kind: 'folder', item })),
+    ...library.books.filter(item => item.folderId === parentId).map(item => ({ kind: 'book', item })),
+  ];
+  return entries.map((entry, index) => ({ ...entry, index })).sort((a, b) => {
+    const orderA = a.item.order ?? Infinity;
+    const orderB = b.item.order ?? Infinity;
+    return orderA - orderB || a.index - b.index;
+  }).map(({ kind, item }) => ({ kind, item }));
+}
+
+/** Insert before a sibling, or append to a folder. Validate everything before mutating. */
+export function moveLibraryItem(library, source, { parentId = null, before = null } = {}) {
+  const moving = libraryItem(library, source);
+  folderById(library, parentId);
+  if (moving.kind === 'folder') assertFolderDestination(library, moving.item, parentId);
+  const anchor = before === null ? null : libraryItem(library, before);
+  if (anchor && parentOf(anchor) !== parentId) fail('並べ替え先が同じフォルダ内にありません。');
+  if (anchor?.item === moving.item) return moving.item;
+  const oldParentId = parentOf(moving);
+  const destination = directoryItems(library, parentId).filter(entry => entry.item !== moving.item);
+  const index = anchor ? destination.findIndex(entry => entry.item === anchor.item) : destination.length;
+  if (index < 0) fail('並べ替え先が見つかりません。');
+  destination.splice(index, 0, moving);
+  const previous = oldParentId === parentId ? null
+    : directoryItems(library, oldParentId).filter(entry => entry.item !== moving.item);
+  if (moving.kind === 'folder') moving.item.parentId = parentId;
+  else {
+    moving.item.folderId = parentId;
+    touch(moving.item);
+  }
+  if (previous) setDirectoryOrder(previous);
+  setDirectoryOrder(destination);
+  return moving.item;
+}
+
 export function createFolder(library, name, parentId = null) {
   folderById(library, parentId);
   const normalizedName = folderName(name);
   assertSiblingName(library, normalizedName, parentId);
-  const folder = { id: id(), name: normalizedName, parentId };
+  const siblings = directoryItems(library, parentId);
+  const folder = { id: id(), name: normalizedName, parentId, order: siblings.length };
+  setDirectoryOrder(siblings);
   library.folders.push(folder);
   return folder;
 }
@@ -158,16 +234,8 @@ export function renameFolder(library, folderId, name) {
 export function moveFolder(library, folderId, parentId = null) {
   const folder = folderById(library, folderId);
   if (!folder) fail('最上位のフォルダは移動できません。');
-  let parent = folderById(library, parentId);
-  const seen = new Set([folderId]);
-  while (parent) {
-    if (seen.has(parent.id)) fail('自分自身や子フォルダの中には移動できません。');
-    seen.add(parent.id);
-    parent = folderById(library, parent.parentId);
-  }
-  assertSiblingName(library, folder.name, parentId, folder.id);
-  folder.parentId = parentId;
-  return folder;
+  if (folder.parentId === parentId) return folder;
+  return moveLibraryItem(library, { kind: 'folder', id: folderId }, { parentId });
 }
 
 export function removeFolder(library, folderId) {
@@ -196,6 +264,9 @@ export function createBook(library, title, folderId = null, sfen = START_SFEN) {
     createdAt: timestamp,
     updatedAt: timestamp,
   };
+  const siblings = directoryItems(library, folderId);
+  book.order = siblings.length;
+  setDirectoryOrder(siblings);
   library.books.push(book);
   if (!library.activeBookId) library.activeBookId = book.id;
   return book;
@@ -204,8 +275,30 @@ export function createBook(library, title, folderId = null, sfen = START_SFEN) {
 export function moveBook(library, bookId, folderId = null) {
   const book = bookById(library, bookId);
   folderById(library, folderId);
-  book.folderId = folderId;
-  touch(book);
+  if (book.folderId === folderId) { touch(book); return book; }
+  return moveLibraryItem(library, { kind: 'book', id: bookId }, { parentId: folderId });
+}
+
+/** Start an independent book at a selected position, optionally copying its continuations. */
+export function createBookFromPosition(library, sourceBookId, key, title, folderId = null, {
+  includeContinuations = false,
+} = {}) {
+  if (typeof includeContinuations !== 'boolean') fail('継続手順のコピー指定が不正です。');
+  const source = bookById(library, sourceBookId);
+  nodeAt(source, key);
+  const keys = includeContinuations ? reachableKeys(source, source.edges, key) : new Set([key]);
+  const nodes = {};
+  const edges = {};
+  for (const selected of keys) {
+    const node = nodeAt(source, selected);
+    nodes[selected] = { sfen: toSFEN(positionFromNode(node, selected)), ...nodeMetadata(node) };
+    if (includeContinuations && source.edges[selected]?.length) {
+      edges[selected] = source.edges[selected].map(edge => ({ usi: edge.usi, to: edge.to }));
+    }
+  }
+  const book = createBook(library, title, folderId, nodes[key].sfen);
+  book.nodes = nodes;
+  book.edges = edges;
   return book;
 }
 
@@ -405,6 +498,7 @@ function normalizeBook(raw, { preserveIdentity = true } = {}) {
     createdAt: Number.isFinite(raw.createdAt) ? raw.createdAt : timestamp,
     updatedAt: Number.isFinite(raw.updatedAt) ? raw.updatedAt : timestamp,
   };
+  if (preserveIdentity && raw.order !== undefined) book.order = directoryOrder(raw.order);
   if (reachableKeys(book).size !== Object.keys(nodes).length) {
     fail('開始局面から到達できない局面が含まれています。');
   }
@@ -500,7 +594,9 @@ export function validateLibrary(raw) {
     if (parentId !== null && !validId(parentId)) fail('親フォルダの指定が不正です。');
     const name = folderName(rawFolder.name);
     assertSiblingName(library, name, parentId);
-    library.folders.push({ id: rawFolder.id, name, parentId });
+    const folder = { id: rawFolder.id, name, parentId };
+    if (rawFolder.order !== undefined) folder.order = directoryOrder(rawFolder.order);
+    library.folders.push(folder);
     ids.add(rawFolder.id);
   }
   const folders = new Map(library.folders.map(folder => [folder.id, folder]));
@@ -526,6 +622,9 @@ export function validateLibrary(raw) {
   }
   library.activeBookId = library.books.some(book => book.id === source.activeBookId)
     ? source.activeBookId : library.books[0]?.id ?? null;
+  for (const parentId of [null, ...library.folders.map(folder => folder.id)]) {
+    setDirectoryOrder(directoryItems(library, parentId));
+  }
   return library;
 }
 

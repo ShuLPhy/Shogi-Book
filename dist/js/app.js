@@ -2,6 +2,7 @@ import * as Engine from './engine.js';
 import * as Model from './model.js';
 import {decodeKif, parseKIF, exportKIF, encodeKif} from './kif.js';
 import {createDemoLibrary} from './seed.js';
+import {buildMoveHistory, historyPathAt, historyBranchPath} from './move-history.js';
 
 const $ = (selector, root=document) => root.querySelector(selector);
 const $$ = (selector, root=document) => [...root.querySelectorAll(selector)];
@@ -35,13 +36,14 @@ const icons = {
   file:'<path d="M5 3h9l5 5v13H5ZM14 3v6h5M8 13h8m-8 4h6"/>',
   star:'<path d="m12 3 2.8 5.7 6.3.9-4.5 4.4 1 6.2-5.6-3-5.6 3 1-6.2L3 9.6l6.2-.9Z"/>',
   lock:'<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V6a4 4 0 0 1 8 0v4"/>',
+  grip:'<circle cx="8" cy="5" r="1"/><circle cx="16" cy="5" r="1"/><circle cx="8" cy="12" r="1"/><circle cx="16" cy="12" r="1"/><circle cx="8" cy="19" r="1"/><circle cx="16" cy="19" r="1"/>',
 };
 const icon = (name, cls='') => `<svg class="icon ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name] || icons.book}</svg>`;
 const button = (action,label,ico,cls='secondary',attrs='') => `<button type="button" class="button ${cls}" data-action="${action}" ${attrs}>${ico?icon(ico):''}<span>${label}</span></button>`;
 const iconButton = (action,label,ico,attrs='') => `<button type="button" class="icon-button" data-action="${action}" aria-label="${esc(label)}" title="${esc(label)}" ${attrs}>${icon(ico)}</button>`;
 const glyph = p => p.promoted ? ({P:'と',L:'杏',N:'圭',S:'全',B:'馬',R:'龍'}[p.kind] || Engine.PIECE_NAMES[p.kind]) : Engine.PIECE_NAMES[p.kind];
 let library, saveTimer, saveRevision=0, saveStatus='saved', recoveryProtected=false, storageReady=true, currentDialog=null, lastFocus=null;
-const ui = {bookId:null, folderId:null, path:[], flipped:false, selected:null, search:'', expanded:new Set(), mobileNav:false, undo:[], quiz:null, busy:false, pendingImport:null, pendingExport:null, editToken:null, flow:{context:'',pages:{outgoing:0}}};
+const ui = {bookId:null, folderId:null, path:[], flipped:false, selected:null, search:'', expanded:new Set(), mobileNav:false, undo:[], quiz:null, busy:false, pendingImport:null, pendingExport:null, editToken:null, history:null, flow:{context:'',pages:{outgoing:0}}};
 const currentBook = () => library.books.find(b => b.id === ui.bookId) || null;
 const currentKey = () => ui.path.at(-1) || currentBook()?.root;
 const currentNode = () => currentBook()?.nodes[currentKey()];
@@ -109,13 +111,19 @@ function renderTree() {
   function inside(folderId,seen=new Set()){if(seen.has(folderId))return false;seen.add(folderId);return library.books.some(b=>b.folderId===folderId&&matches(b))||library.folders.some(f=>f.parentId===folderId&&inside(f.id,seen));}
   function level(parentId,depth=0){
     let html='';
-    for(const f of library.folders.filter(f=>f.parentId===parentId)) {
+    const grip=(kind,item)=>`<button type="button" class="tree-drag-handle" data-action="item-order" data-kind="${kind}" data-id="${esc(item.id)}" aria-label="${esc(item.name||item.title)}を並べ替え" title="ドラッグして並べ替え" ${ui.quiz?'disabled':''}>${icon('grip')}</button>`;
+    for(const {kind,item} of Model.directoryItems(library,parentId)) {
+      if(kind==='book') {
+        const b=item;if(!matches(b))continue;
+        html+=`<div class="tree-row book-row ${b.id===ui.bookId?'active':''}" style="--depth:${depth}" data-parent-id="${esc(parentId)}" draggable="${!ui.quiz}" data-drag-kind="book" data-id="${esc(b.id)}"><button class="tree-label" data-action="book-select" data-id="${esc(b.id)}" ${b.id===ui.bookId?'aria-current="page"':''}>${icon('book')}<span>${esc(b.title)}</span></button><span class="tree-meta">${Object.keys(b.nodes).length}</span>${grip(kind,b)}</div>`;
+        continue;
+      }
+      const f=item;
       if(query&&!inside(f.id))continue;
       const open=query||ui.expanded.has(f.id);
-      html+=`<div class="tree-row folder-row ${ui.folderId===f.id?'selected':''}" style="--depth:${depth}" data-drop-folder="${esc(f.id)}" draggable="true" data-drag-kind="folder" data-id="${esc(f.id)}"><button class="tree-toggle" data-action="folder-toggle" data-id="${esc(f.id)}" aria-expanded="${!!open}" aria-label="${esc(f.name)}を${open?'閉じる':'開く'}">${icon(open?'chevronDown':'chevronRight')}</button><button class="tree-label" data-action="folder-toggle" data-id="${esc(f.id)}">${icon('folder')}<span>${esc(f.name)}</span></button><span class="tree-actions">${iconButton('folder-settings',`${f.name}の設定`,'more',`data-id="${esc(f.id)}"`)}</span></div>`;
+      html+=`<div class="tree-row folder-row ${ui.folderId===f.id?'selected':''}" style="--depth:${depth}" data-parent-id="${esc(parentId)}" data-drop-folder="${esc(f.id)}" draggable="${!ui.quiz}" data-drag-kind="folder" data-id="${esc(f.id)}"><button class="tree-toggle" data-action="folder-toggle" data-id="${esc(f.id)}" aria-expanded="${!!open}" aria-label="${esc(f.name)}を${open?'閉じる':'開く'}">${icon(open?'chevronDown':'chevronRight')}</button><button class="tree-label" data-action="folder-toggle" data-id="${esc(f.id)}">${icon('folder')}<span>${esc(f.name)}</span></button><span class="tree-actions">${iconButton('folder-settings',`${f.name}の設定`,'more',`data-id="${esc(f.id)}"`)}</span>${grip(kind,f)}</div>`;
       if(open)html+=level(f.id,depth+1);
     }
-    for(const b of library.books.filter(b=>b.folderId===parentId&&matches(b)))html+=`<div class="tree-row book-row ${b.id===ui.bookId?'active':''}" style="--depth:${depth}" draggable="true" data-drag-kind="book" data-id="${esc(b.id)}"><button class="tree-label" data-action="book-select" data-id="${esc(b.id)}" ${b.id===ui.bookId?'aria-current="page"':''}>${icon('book')}<span>${esc(b.title)}</span></button><span class="tree-meta">${Object.keys(b.nodes).length}</span></div>`;
     return html;
   }
   const html=level(null);
@@ -199,7 +207,7 @@ function mobileMovesDialog() {
 }
 function mobileMenuDialog() {
   const book=currentBook(),q=ui.quiz,disabled=!book||q?'disabled':'';
-  openDialog('メニュー',`<div class="mobile-menu-status"><span class="save-status" data-status="${saveStatus}"></span></div><div class="mobile-action-grid">${button('import','読み込み','upload','secondary',q?'disabled':'')}${button('export','書き出し','download','secondary',!book?'disabled':'')}${button(q?'quiz-end':'quiz-settings',q?'復習を終了':'次の一手','quiz','secondary',!book?'disabled':'')}${button('export-diagram','分岐図を出力','file','secondary',disabled)}${button('first','初期局面','first','secondary',disabled)}${button('mobile-moves','候補手の編集','branch','secondary',disabled)}${button('undo','元に戻す','undo','secondary',q||!ui.undo.length?'disabled':'')}${button('book-settings','定跡帳の設定','book','secondary',disabled)}${button('backup','バックアップ','save','secondary')}${button('mobile-pwa','アプリ・オフライン','info','secondary')}${button('help','使い方','info','secondary')}${q?button('quiz-edit','この局面を編集','edit','secondary'):button('new-book','定跡帳を作成','plus','secondary')}</div>`,{footer:button('close-dialog','閉じる',null,'secondary')});
+  openDialog('メニュー',`<div class="mobile-menu-status"><span class="save-status" data-status="${saveStatus}"></span></div><div class="mobile-action-grid">${button('import','読み込み','upload','secondary',q?'disabled':'')}${button('export','書き出し','download','secondary',!book?'disabled':'')}${button(q?'quiz-end':'quiz-settings',q?'復習を終了':'次の一手','quiz','secondary',!book?'disabled':'')}${button('export-diagram','分岐図を出力','file','secondary',disabled)}${button('book-from-position','この局面から定跡を作成','book','secondary',disabled)}${button('first','初期局面','first','secondary',disabled)}${button('mobile-moves','候補手の編集','branch','secondary',disabled)}${button('undo','元に戻す','undo','secondary',q||!ui.undo.length?'disabled':'')}${button('book-settings','定跡帳の設定','book','secondary',disabled)}${button('backup','バックアップ','save','secondary')}${button('mobile-pwa','アプリ・オフライン','info','secondary')}${button('help','使い方','info','secondary')}${q?button('quiz-edit','この局面を編集','edit','secondary'):button('new-book','定跡帳を作成','plus','secondary')}</div>`,{footer:button('close-dialog','閉じる',null,'secondary')});
   currentDialog.kind='mobile-menu';updateSaveStatus();
 }
 function renderQuiz(book,key) {
@@ -214,20 +222,55 @@ function renderNote(book,key,inDialog=false) {
 function renderWorkspaceFooter() {
   return `<footer class="workspace-footer"><button class="text-button" data-pwa-action="settings">アプリ・オフライン</button><button class="text-button" data-action="help">使い方と保存について</button></footer>`;
 }
+function historyMoveLabel(book,row) {
+  if(!row.edge)return '開始局面';
+  const previous=row.previousUSI?Engine.parseUSI(row.previousUSI):null;
+  return Engine.formatMove(Engine.createPosition(book.nodes[row.from].sfen),Engine.parseUSI(row.edge.usi),previous?.to??null);
+}
+function renderMoveHistory(book) {
+  const history=buildMoveHistory(book,ui.path);ui.history={bookId:book.id,report:history};
+  return `<section class="panel history-panel" aria-labelledby="move-history-heading" data-book-id="${esc(book.id)}"><div class="panel-heading"><div class="panel-title">${icon('file')}<h2 id="move-history-heading">手順</h2></div><button type="button" class="text-button history-current" data-action="history-current">現在の局面</button></div><div class="move-history-list" role="region" aria-label="開始局面からの手順" tabindex="0">${history.rows.map(row=>`<div class="history-row ${row.isCurrent?'is-current':''} ${row.isFuture?'is-future':''} ${row.loopTo!==null?'is-loop':''}" data-history-index="${row.index}"><button type="button" class="history-move" data-action="history-go" data-index="${row.index}" ${row.isCurrent?'aria-current="step"':''} aria-label="${row.index===0?'開始局面':`${row.index}手目 ${esc(historyMoveLabel(book,row))}`}${row.isCurrent?'、現在の局面':''}"><span class="history-number">${row.index}</span><span class="history-move-label">${esc(historyMoveLabel(book,row))}</span>${row.loopTo!==null?`<span class="history-loop" title="${row.loopTo}手目と同じ局面">↩</span>`:''}</button>${row.isBranch?`<button type="button" class="history-branch" data-action="history-branch" data-index="${row.index}" aria-label="${row.index}手目の分岐を選ぶ" title="分岐を選ぶ">※</button>`:''}</div>`).join('')}</div></section>`;
+}
+function focusHistoryCurrent() {
+  const list=$('.move-history-list'),row=$('.history-row.is-current');if(!list||!row)return;
+  const top=row.getBoundingClientRect().top-list.getBoundingClientRect().top-list.clientTop+list.scrollTop,bottom=top+row.offsetHeight;
+  if(top<list.scrollTop)list.scrollTop=top;
+  else if(bottom>list.scrollTop+list.clientHeight)list.scrollTop=bottom-list.clientHeight;
+}
+function historyBranchDialog(index) {
+  const book=currentBook(),history=ui.history?.report,row=history?.rows[index];
+  if(!book||ui.quiz||ui.history.bookId!==book.id||!row?.isBranch)return;
+  const options=row.branchOptions.map(edge=>({edge,label:historyMoveLabel(book,{...row,edge})}));
+  openDialog(`${index}手目の分岐`, `<div class="history-branch-choices">${options.map(({edge,label})=>`<button type="button" class="history-branch-choice ${edge.usi===row.edge.usi?'chosen':''}" data-action="history-branch-select" data-usi="${esc(edge.usi)}" aria-pressed="${edge.usi===row.edge.usi}"><span>${esc(label)}</span>${edge.usi===row.edge.usi?icon('check'):''}</button>`).join('')}</div>`,{footer:button('close-dialog','閉じる',null,'secondary')});
+  Object.assign(currentDialog,{kind:'history-branch',bookId:book.id,history,index});
+}
 function renderWorkspace() {
   const book=currentBook();
   if(!book)return `<main class="workspace"><div class="library-empty">${icon('book')}<h1>定跡帳がありません</h1><div>${button('new-book','定跡帳を作成','plus','primary')}${button('import','ファイルを読み込む','upload')}</div></div>${renderWorkspaceFooter()}</main>`;
   const key=currentKey(),q=ui.quiz,folds=folderPath(book.folderId);
-  return `<main class="workspace has-book ${q?'is-quiz':''}"><div class="workspace-head"><nav class="breadcrumbs" aria-label="現在のフォルダ"><span>自分の定跡</span>${folds.map(f=>`${icon('chevronRight')}<button data-action="reveal-folder" data-id="${esc(f.id)}">${esc(f.name)}</button>`).join('')}</nav><div class="title-line"><h1>${esc(book.title)}</h1><div class="book-actions">${button('export-diagram','分岐図を出力','file','ghost small',q?'disabled':'')}${iconButton('book-settings','定跡帳の設定','more',q?'disabled':'')}</div></div><div class="book-meta"><span>${localeCount(Object.keys(book.nodes).length)} 局面</span><i>·</i><span>${localeCount(edgeCount(book))} 手</span><i>·</i><span>${icon('check')} ${markedCount(book)} 局面をチェック</span>${ui.undo.length&&!q?`<button class="undo-button" data-action="undo">${icon('undo')}元に戻す</button>`:''}</div></div>${!storageReady?'<div class="error-box">保存データを開けなかったため自動保存を停止しています。JSONバックアップを読み込み直してください。</div>':''}${q?`<div class="quiz-banner"><div>${icon('quiz')}<strong>復習モード</strong></div>${button('quiz-end','復習を終了','close','ghost small')}</div>`:''}<div class="work-grid"><div class="board-column">${renderBoard(book,key)}${renderNote(book,key)}</div><div class="right-column">${q?renderQuiz(book,key):renderIncoming(book,key)+renderMoves(book,key)}</div>${renderMobileFlows(book,key)}</div>${renderWorkspaceFooter()}</main>`;
+  return `<main class="workspace has-book ${q?'is-quiz':''}"><div class="workspace-head"><nav class="breadcrumbs" aria-label="現在のフォルダ"><span>自分の定跡</span>${folds.map(f=>`${icon('chevronRight')}<button data-action="reveal-folder" data-id="${esc(f.id)}">${esc(f.name)}</button>`).join('')}</nav><div class="title-line"><h1>${esc(book.title)}</h1><div class="book-actions">${button('export-diagram','分岐図を出力','file','ghost small',q?'disabled':'')}${iconButton('book-settings','定跡帳の設定','more',q?'disabled':'')}</div></div><div class="book-meta"><span>${localeCount(Object.keys(book.nodes).length)} 局面</span><i>·</i><span>${localeCount(edgeCount(book))} 手</span><i>·</i><span>${icon('check')} ${markedCount(book)} 局面をチェック</span>${ui.undo.length&&!q?`<button class="undo-button" data-action="undo">${icon('undo')}元に戻す</button>`:''}</div></div>${!storageReady?'<div class="error-box">保存データを開けなかったため自動保存を停止しています。JSONバックアップを読み込み直してください。</div>':''}${q?`<div class="quiz-banner"><div>${icon('quiz')}<strong>復習モード</strong></div>${button('quiz-end','復習を終了','close','ghost small')}</div>`:''}<div class="work-grid"><div class="board-column">${renderBoard(book,key)}${renderNote(book,key)}</div><div class="right-column">${q?renderQuiz(book,key):renderIncoming(book,key)+renderMoves(book,key)}</div>${renderMobileFlows(book,key)}</div>${q?'':renderMoveHistory(book)}${renderWorkspaceFooter()}</main>`;
 }
 function render() {
   if(!library)return;
   const previousFlowContext=ui.flow.context,incomingScroll=$('.mobile-flow-row[data-kind="incoming"] .mobile-flow-options')?.scrollLeft||0;
+  const historyBook=$('.history-panel')?.dataset.bookId,historyScroll=$('.move-history-list')?.scrollTop||0;
+  const historyIndex=ui.history?.report.currentIndex,historyKey=ui.history?.report.keys[historyIndex];
+  const sidebarScroll=$('.sidebar')?.scrollTop||0,pageScroll=window.scrollY;
+  const focused=document.activeElement?.closest('.move-history-list [data-action]');
+  const historyFocus=focused?{action:focused.dataset.action,index:focused.dataset.index}:null;
   $('#app').innerHTML=`<header class="app-header"><div class="brand">${iconButton('mobile-menu','ライブラリを開く','menu')}<span class="brand-mark">棋</span><div><div class="brand-name">定跡ノート<span>JOSEKI NOTE</span></div></div></div><div class="header-actions"><span class="save-status" data-status="${saveStatus}" aria-live="polite"></span><button class="button secondary" data-action="import" aria-label="読み込み" ${ui.quiz?'disabled':''}>${icon('upload')}<span class="desktop-label">読み込み</span></button><button class="button secondary" data-action="export" aria-label="書き出し" ${!currentBook()?'disabled':''}>${icon('download')}<span class="desktop-label">書き出し</span></button><button class="button primary" data-action="quiz-settings" aria-label="次の一手" ${!currentBook()?'disabled':''}>${icon('quiz')}<span>次の一手</span></button></div></header>${renderMobileToolbar()}<div class="app-shell">${renderSidebar()}${renderWorkspace()}</div>${ui.mobileNav?'<div class="sidebar-scrim" data-action="mobile-close"></div>':''}`;
   // Mobile button is deliberately a single compact control.
   const menu=$('[data-action="mobile-menu"]');menu?.classList.add('mobile-menu-button');
   renderTree();updateSaveStatus();syncMobileNavigation();
   if(previousFlowContext===ui.flow.context){const incoming=$('.mobile-flow-row[data-kind="incoming"] .mobile-flow-options');if(incoming)incoming.scrollLeft=incomingScroll;}
+  const sidebar=$('.sidebar');if(sidebar)sidebar.scrollTop=sidebarScroll;
+  const historyList=$('.move-history-list');
+  if(historyList){
+    const sameBook=historyBook===ui.bookId;historyList.scrollTop=sameBook?historyScroll:0;
+    if(!sameBook||historyIndex!==ui.history.report.currentIndex||historyKey!==currentKey())focusHistoryCurrent();
+    if(sameBook&&historyFocus){const button=$(`.move-history-list [data-action="${historyFocus.action}"][data-index="${historyFocus.index}"]`);button?.focus({preventScroll:true});}
+  } else ui.history=null;
+  if(window.scrollY!==pageScroll)window.scrollTo({top:pageScroll,behavior:'instant'});
 }
 function toast(message,kind='',duration=4000) {
   const el=$('#toast');clearTimeout(toast.timer);el.className=`visible ${kind}`;el.textContent=message;toast.timer=setTimeout(()=>el.classList.remove('visible'),duration);
@@ -255,13 +298,29 @@ function newFolderDialog() {
 function newBookDialog() {
   openDialog('新しい定跡帳',`<label class="form-field"><span>定跡帳の名前</span><input name="title" required maxlength="160" placeholder="例：四間飛車 対急戦" autofocus></label><label class="form-field"><span>保存する場所</span><select name="folder">${folderOptions(ui.folderId)}</select></label><p class="help-text">平手の初期局面から始めます。盤上で指した手が自動で登録されます。</p>`,{submit:'作成する',onSubmit:fd=>{snapshot();const book=Model.createBook(library,String(fd.get('title')).trim(),fd.get('folder')||null);closeDialog();selectBook(book.id);changed('定跡帳を作成しました。');}});
 }
+function newBookFromPositionDialog() {
+  const source=currentBook(),key=currentKey();if(!source||ui.quiz)return;
+  const hasContinuations=!!source.edges[key]?.length;
+  openDialog('この局面から定跡を作成',`<label class="form-field"><span>定跡帳の名前</span><input name="title" required maxlength="200" value="${esc((source.title+' — '+(ui.path.length-1)+'手目から').slice(0,200))}" autofocus></label><label class="form-field"><span>保存する場所</span><select name="folder">${folderOptions(source.folderId)}</select></label>${hasContinuations?'<label class="checkbox-field"><input name="continuations" type="checkbox">この局面以降の手順・分岐もコピー</label>':''}`,{submit:'作成する',onSubmit:fd=>{
+    const copy=structuredClone(library);
+    const book=Model.createBookFromPosition(copy,source.id,key,validateTitle(fd.get('title')),fd.get('folder')||null,{includeContinuations:fd.has('continuations')});
+    snapshot();library=copy;closeDialog();selectBook(book.id);changed('この局面から定跡帳を作成しました。');
+  }});
+}
+function itemOrderDialog(kind,id) {
+  if(ui.quiz)return;
+  const item=(kind==='folder'?library.folders:library.books).find(item=>item.id===id);if(!item)return;
+  const parentId=kind==='folder'?item.parentId:item.folderId,siblings=Model.directoryItems(library,parentId),index=siblings.findIndex(entry=>entry.kind===kind&&entry.item.id===id);
+  openDialog('並べ替え',`<div class="history-branch-choices">${button('item-order-up','ひとつ上へ','chevronUp','secondary',index<=0?'disabled':'')}${button('item-order-down','ひとつ下へ','chevronDown','secondary',index>=siblings.length-1?'disabled':'')}</div>`,{footer:button('close-dialog','閉じる',null,'secondary')});
+  Object.assign(currentDialog,{kind:'item-order',itemKind:kind,itemId:id});
+}
 function folderSettings(id) {
   const folder=library.folders.find(f=>f.id===id);if(!folder)return;
   openDialog('フォルダの設定',`<label class="form-field"><span>名前</span><input name="name" required value="${esc(folder.name)}" autofocus></label><label class="form-field"><span>移動先</span><select name="parent">${folderOptions(folder.parentId,id)}</select></label><div class="danger-zone">${button('folder-delete','空のフォルダを削除','trash','danger small',`data-id="${esc(id)}"`)}<p class="help-text">中に定跡帳やフォルダがある場合は削除できません。</p></div>`,{onSubmit:fd=>{const copy=structuredClone(library);Model.renameFolder(copy,id,String(fd.get('name')).trim());Model.moveFolder(copy,id,fd.get('parent')||null);snapshot();library=copy;revealFolder(id);closeDialog();changed('フォルダを更新しました。');}});
 }
 function bookSettings() {
   const book=currentBook();if(!book)return;
-  openDialog('定跡帳の設定',`<label class="form-field"><span>名前</span><input name="title" required maxlength="200" value="${esc(book.title)}" autofocus></label><label class="form-field"><span>保存する場所</span><select name="folder">${folderOptions(book.folderId)}</select></label><div class="dialog-list">${button('book-copy','この定跡帳を複製','book','secondary small')}${button('book-delete','この定跡帳を削除','trash','danger small')}</div>`,{onSubmit:fd=>{const title=validateTitle(fd.get('title'));snapshot();book.title=title;Model.moveBook(library,book.id,fd.get('folder')||null);ui.folderId=book.folderId;revealFolder(book.folderId);closeDialog();changed('定跡帳を更新しました。');}});
+  openDialog('定跡帳の設定',`<label class="form-field"><span>名前</span><input name="title" required maxlength="200" value="${esc(book.title)}" autofocus></label><label class="form-field"><span>保存する場所</span><select name="folder">${folderOptions(book.folderId)}</select></label><div class="dialog-list">${button('book-from-position','この局面から定跡を作成','branch','secondary small')}${button('book-copy','この定跡帳を複製','book','secondary small')}${button('book-delete','この定跡帳を削除','trash','danger small')}</div>`,{onSubmit:fd=>{const title=validateTitle(fd.get('title'));snapshot();book.title=title;Model.moveBook(library,book.id,fd.get('folder')||null);ui.folderId=book.folderId;revealFolder(book.folderId);closeDialog();changed('定跡帳を更新しました。');}});
 }
 function confirmDialog(title,text,onConfirm,submit='削除する') {openDialog(title,`<p>${esc(text)}</p>`,{submit,onSubmit:()=>{onConfirm();closeDialog();}});}
 function boardClick(index) {
@@ -305,8 +364,9 @@ async function prepareImport(file) {
 }
 function appendLibrary(source) {
   const rootFolder=Model.createFolder(library,uniqueFolderName('読み込んだ定跡'),null);const mapping=new Map([[null,rootFolder.id]]),remaining=[...source.folders];
-  while(remaining.length){const i=remaining.findIndex(f=>mapping.has(f.parentId));if(i<0)throw Error('フォルダ構造が不正です。');const f=remaining.splice(i,1)[0];const added=Model.createFolder(library,f.name,mapping.get(f.parentId));mapping.set(f.id,added.id);}
-  let first=null;for(const sourceBook of source.books){const b=Model.importBookJSON(Model.exportBook(sourceBook));b.id=Model.id();b.folderId=mapping.get(sourceBook.folderId)||rootFolder.id;library.books.push(b);first??=b;}return first;
+  while(remaining.length){const i=remaining.findIndex(f=>mapping.has(f.parentId));if(i<0)throw Error('フォルダ構造が不正です。');const f=remaining.splice(i,1)[0];const added=Model.createFolder(library,f.name,mapping.get(f.parentId));added.order=f.order;mapping.set(f.id,added.id);}
+  for(const folder of source.folders)library.folders.find(item=>item.id===mapping.get(folder.id)).order=folder.order;
+  let first=null;for(const sourceBook of source.books){const b=Model.importBookJSON(Model.exportBook(sourceBook));b.id=Model.id();b.folderId=mapping.get(sourceBook.folderId)||rootFolder.id;b.order=sourceBook.order;library.books.push(b);first??=b;}return first;
 }
 function uniqueFolderName(base){let name=base,n=2;while(library.folders.some(f=>f.parentId===null&&f.name===name))name=`${base} ${n++}`;return name;}
 function applyImport(fd) {
@@ -318,8 +378,8 @@ function applyImport(fd) {
     if(mode==='replace'){library=structuredClone(pending.value);selected=library.books.find(b=>b.id===library.activeBookId)||library.books[0];}
     else selected=appendLibrary(pending.value);
   } else if(mode==='merge') {selected=currentBook();const result=Model.mergeBooks(selected,pending.value);toast(`${result.addedNodes}局面・${result.addedEdges}手を追加しました。`);}
-  else {selected=structuredClone(pending.value);selected.id=Model.id();selected.title=importedTitle;selected.folderId=fd.get('folder')||null;library.books.push(selected);}
-  storageReady=true;ui.pendingImport=null;closeDialog();if(selected)selectBook(selected.id);else{ui.bookId=null;ui.path=[];}changed('読み込みが完了しました。');
+  else {selected=structuredClone(pending.value);selected.id=Model.id();selected.title=importedTitle;selected.folderId=fd.get('folder')||null;delete selected.order;library.books.push(selected);Model.moveLibraryItem(library,{kind:'book',id:selected.id},{parentId:selected.folderId,before:null});}
+  storageReady=true;ui.pendingImport=null;closeDialog();if(selected)selectBook(selected.id);else if(mode==='replace'||!library.books.length){ui.bookId=null;ui.path=[];}changed('読み込みが完了しました。');
 }
 function exportDialog(kind='book') {
   const book=currentBook();if(!book&&kind!=='library')return;
@@ -373,7 +433,7 @@ function startQuiz(fd) {
 }
 function nextQuestion(){const q=ui.quiz;if(!q)return;if(!q.bag.length){q.bag=shuffle(q.pool);if(q.bag.length>1&&`${q.bag.at(-1).bookId}:${q.bag.at(-1).key}`===q.last)[q.bag[0],q.bag[q.bag.length-1]]=[q.bag[q.bag.length-1],q.bag[0]];}const entry=q.bag.pop();q.last=`${entry.bookId}:${entry.key}`;q.number++;q.revealed=false;q.feedback=null;ui.bookId=entry.bookId;ui.path=[...entry.path];ui.folderId=currentBook().folderId;ui.selected=null;revealFolder(ui.folderId);render();}
 function endQuiz(restore=true){const before=ui.quiz?.before;ui.quiz=null;ui.selected=null;if(restore&&before)selectBook(before.bookId,before.path);else{storeView();render();}}
-function helpDialog(){openDialog('定跡ノートの使い方',`<div class="help-sections"><h3>手順を登録する</h3><p>盤上の駒を選び、移動先を押します。「戻る」で戻って別の手を指すと、候補手が増えます。同じ局面は自動で合流し、コメントと続きが共有されます。</p><h3>合流前の経路を選ぶ</h3><p>「この局面への経路」に、直接つながる直前の手が並びます。経路を押すと、その手を指す前の局面へ戻れます。</p><h3>覚えたい局面だけ復習する</h3><p>盤上の「出題にチェック」をオンにし、「次の一手」でチェックした局面のみを選びます。次の指し手が未登録の局面は出題されません。</p><h3>フォルダで整理する</h3><p>フォルダ名を / で区切って、階層をまとめて作れます。定跡帳とフォルダはドラッグ、または設定画面から移動できます。</p><h3>PDF・棋譜・バックアップ</h3><p>「分岐図を出力」から、全体または表示中の局面以降をPDF・テキストにできます。分岐点に番号を付け、合流と循環は対応する見出しへつなぎます。KIFは棋譜交換用、JSONは出題チェックやフォルダも残す完全バックアップ用です。</p><h3>保存について</h3><p>データはこのブラウザのIndexedDBに自動保存されます。他の端末や別ブラウザとは同期されません。ブラウザのデータを消す前に、ライブラリ全体のJSONを保存してください。評価値は手動入力で、自動解析エンジンは搭載していません。</p><h3>キーボード</h3><p>←：戻る　→：先頭の候補へ　Home：初期局面<br>F：盤面反転　M：出題チェック　Ctrl / ⌘ + Z：操作を元に戻す</p><p class="help-text">千日手・連続王手の終局判定は行いません。PDFは画像方式のため、文字検索にはテキスト版をご利用ください。</p></div>`,{wide:true,footer:button('close-dialog','閉じる',null,'primary')});}
+function helpDialog(){openDialog('定跡ノートの使い方',`<div class="help-sections"><h3>手順を登録する</h3><p>盤上の駒を選び、移動先を押します。「戻る」で戻って別の手を指すと、候補手が増えます。同じ局面は自動で合流し、コメントと続きが共有されます。</p><h3>手順一覧をたどる</h3><p>盤面の下へスクロールすると手順一覧が現れます。手を押すとその局面へ移動し、「※」から別の候補を選ぶと主手順を切り替えられます。</p><h3>途中局面から定跡を作る</h3><p>メニューの「この局面から定跡を作成」で、表示中の局面を開始局面にした新しい定跡帳を作れます。続きの手順・分岐もコピーするかを選べます。</p><h3>合流前の経路を選ぶ</h3><p>「この局面への経路」に、直接つながる直前の手が並びます。経路を押すと、その手を指す前の局面へ戻れます。</p><h3>覚えたい局面だけ復習する</h3><p>盤上の「出題にチェック」をオンにし、「次の一手」でチェックした局面のみを選びます。次の指し手が未登録の局面は出題されません。</p><h3>フォルダで整理する</h3><p>フォルダ名を / で区切って、階層をまとめて作れます。定跡帳とフォルダは、右端のつまみをドラッグして並べ替えられます。行の上下で前後に挿入し、フォルダ中央で中へ移動します。つまみを押して上下へ動かすこともできます。</p><h3>PDF・棋譜・バックアップ</h3><p>「分岐図を出力」から、全体または表示中の局面以降をPDF・テキストにできます。分岐点に番号を付け、合流と循環は対応する見出しへつなぎます。KIFは棋譜交換用、JSONは出題チェックやフォルダも残す完全バックアップ用です。</p><h3>保存について</h3><p>データはこのブラウザのIndexedDBに自動保存されます。他の端末や別ブラウザとは同期されません。ブラウザのデータを消す前に、ライブラリ全体のJSONを保存してください。評価値は手動入力で、自動解析エンジンは搭載していません。</p><h3>キーボード</h3><p>←：戻る　→：先頭の候補へ　Home：初期局面<br>F：盤面反転　M：出題チェック　Ctrl / ⌘ + Z：操作を元に戻す</p><p class="help-text">千日手・連続王手の終局判定は行いません。PDFは画像方式のため、文字検索にはテキスト版をご利用ください。</p></div>`,{wide:true,footer:button('close-dialog','閉じる',null,'primary')});}
 
 async function handleAction(action,el) {
   const book=currentBook(),key=currentKey(),index=Number(el?.dataset?.index),edge=book?.edges[key]?.[index];
@@ -394,11 +454,21 @@ async function handleAction(action,el) {
     case 'reveal-folder':ui.folderId=el.dataset.id;revealFolder(ui.folderId);renderTree();break;
     case 'new-folder':if(!ui.quiz)newFolderDialog();break;
     case 'new-book':if(!ui.quiz)newBookDialog();break;
+    case 'book-from-position':if(!ui.quiz)newBookFromPositionDialog();break;
+    case 'item-order':itemOrderDialog(el.dataset.kind,el.dataset.id);break;
+    case 'item-order-up':case 'item-order-down':{
+      const dialog=currentDialog;if(dialog?.kind!=='item-order'||ui.quiz)break;
+      const kind=dialog.itemKind,id=dialog.itemId,item=(kind==='folder'?library.folders:library.books).find(item=>item.id===id);if(!item)break;
+      const parentId=kind==='folder'?item.parentId:item.folderId,siblings=Model.directoryItems(library,parentId),at=siblings.findIndex(entry=>entry.kind===kind&&entry.item.id===id);
+      if(action==='item-order-up'&&at<=0||action==='item-order-down'&&at>=siblings.length-1)break;
+      const next=siblings[action==='item-order-up'?at-1:at+2],before=next?{kind:next.kind,id:next.item.id}:null;
+      commitTreeMove({kind,id},{parentId,before});closeDialog();itemOrderDialog(kind,id);break;
+    }
     case 'folder-settings':if(!ui.quiz)folderSettings(el.dataset.id);break;
     case 'folder-delete':{snapshot();Model.removeFolder(library,el.dataset.id);if(ui.folderId===el.dataset.id)ui.folderId=null;closeDialog();changed('空のフォルダを削除しました。');break;}
     case 'book-settings':if(!ui.quiz)bookSettings();break;
     case 'book-select':if(ui.quiz)endQuiz(false);selectBook(el.dataset.id);break;
-    case 'book-copy':{snapshot();const copy=Model.importBookJSON(Model.exportBook(book));copy.id=Model.id();copy.title=validateTitle(book.title.slice(0,195)+' のコピー');copy.folderId=book.folderId;library.books.push(copy);closeDialog();selectBook(copy.id);changed('定跡帳を複製しました。');break;}
+    case 'book-copy':{snapshot();const copy=Model.importBookJSON(Model.exportBook(book));copy.id=Model.id();copy.title=validateTitle(book.title.slice(0,195)+' のコピー');copy.folderId=book.folderId;delete copy.order;library.books.push(copy);Model.moveLibraryItem(library,{kind:'book',id:copy.id},{parentId:copy.folderId,before:null});closeDialog();selectBook(copy.id);changed('定跡帳を複製しました。');break;}
     case 'book-delete':confirmDialog('定跡帳を削除',`「${book.title}」の全局面・コメントを削除します。必要な場合は先にJSONを書き出してください。`,()=>{snapshot();library.books=library.books.filter(b=>b.id!==book.id);ui.bookId=library.books[0]?.id??null;ui.path=currentBook()?[currentBook().root]:[];changed('定跡帳を削除しました。');});break;
     case 'hand':{const kind=el.dataset.kind;ui.selected=ui.selected?.drop===kind?null:{drop:kind};render();break;}
     case 'promotion':{const move=Engine.parseUSI(el.dataset.usi);closeDialog();playMove(move);break;}
@@ -407,6 +477,23 @@ async function handleAction(action,el) {
     case 'first':if(book&&!ui.quiz)navigate([book.root]);break;
     case 'back':if(!ui.quiz&&ui.path.length>1)navigate(ui.path.slice(0,-1));break;
     case 'next':if(!ui.quiz&&book?.edges[key]?.length)navigate([...ui.path,book.edges[key][0].to]);break;
+    case 'history-go':{
+      if(!book||ui.quiz||ui.history?.bookId!==book.id)break;
+      navigate(historyPathAt(ui.history.report,index));
+      $(`.history-move[data-index="${index}"]`)?.focus({preventScroll:true});break;
+    }
+    case 'history-current':focusHistoryCurrent();$('.history-row.is-current .history-move')?.focus({preventScroll:true});break;
+    case 'history-branch':historyBranchDialog(index);break;
+    case 'history-branch-select':{
+      const dialog=currentDialog;if(!book||ui.quiz||dialog?.kind!=='history-branch'||dialog.bookId!==book.id)break;
+      const path=historyBranchPath(book,dialog.history,dialog.index,el.dataset.usi),row=dialog.history.rows[dialog.index];
+      const priority=(book.edges[row.from]||[]).findIndex(edge=>edge.usi===el.dataset.usi);
+      if(priority<0)break;
+      if(priority>0){snapshot();for(let i=0;i<priority;i++)Model.moveEdge(book,row.from,el.dataset.usi,-1);}
+      closeDialog();ui.path=path;ui.selected=null;ui.editToken=null;
+      if(priority>0)changed();else{storeView();render();}
+      $(`.history-move[data-index="${dialog.index}"]`)?.focus({preventScroll:true});break;
+    }
     case 'edge':if(edge&&!ui.quiz)navigate([...ui.path,edge.to]);break;
     case 'incoming':{if(ui.quiz)break;const incoming=Model.incomingEdges(book,key)[index];if(incoming){const path=Model.findPath(book,incoming.from,{avoid:key})||Model.findPath(book,incoming.from);if(path)navigate(path);}break;}
     case 'edge-up':case 'edge-down':if(edge&&!ui.quiz){snapshot();Model.moveEdge(book,key,edge.usi,action==='edge-up'?-1:1);changed();if(moveEditor)mobileMovesDialog();}break;
@@ -457,19 +544,130 @@ document.addEventListener('change',event=>{
 });
 document.addEventListener('focusout',event=>{if(event.target.dataset?.nodeField)ui.editToken=null;});
 document.addEventListener('keydown',event=>{
+  if(treeDrag&&event.key==='Escape'){event.preventDefault();cancelledTreePointer=treeDrag.pointerId;stopTreeDrag();return;}
   if(currentDialog){if(event.key==='Escape'){event.preventDefault();closeDialog();return;}if(event.key==='Tab'){const focusable=$$('button:not([disabled]),input:not([disabled]),select,textarea,a[href]',$('.modal'));const first=focusable[0],last=focusable.at(-1);if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}}return;}
   if(event.target.closest('input,textarea,select,[contenteditable]'))return;
+  if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End','PageUp','PageDown'].includes(event.key)&&event.target.closest('.move-history-list'))return;
   if(['ArrowLeft','ArrowRight','Home','End'].includes(event.key)&&event.target.closest('.mobile-flow-row[data-kind="incoming"] .mobile-flow-options'))return;
   let action;if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='z')action='undo';else if(event.key==='ArrowLeft')action='back';else if(event.key==='ArrowRight')action='next';else if(event.key==='Home')action='first';else if(!event.ctrlKey&&!event.metaKey&&event.key.toLowerCase()==='f')action='flip';else if(!event.ctrlKey&&!event.metaKey&&event.key.toLowerCase()==='m')action='mark';
   if(action){event.preventDefault();handleAction(action,{}).catch(err=>toast(err.message,'error'));}
 });
-document.addEventListener('dragstart',event=>{const el=event.target.closest('[data-drag-kind]');if(!el||ui.quiz)return;event.dataTransfer.setData('application/x-joseki',JSON.stringify({kind:el.dataset.dragKind,id:el.dataset.id}));event.dataTransfer.effectAllowed='move';});
-document.addEventListener('dragover',event=>{const target=event.target.closest('[data-drop-folder],.dropzone');if(target){event.preventDefault();target.classList.add('drag-over');}});
-document.addEventListener('dragleave',event=>{event.target.closest('[data-drop-folder],.dropzone')?.classList.remove('drag-over');});
+let treeDrag=null,nativeTreeSource=null,suppressTreeClickUntil=0,cancelledTreePointer=null;
+function clearTreeDrop() {
+  for(const element of $$('.drop-before,.drop-after,.drop-inside,.drag-over'))element.classList.remove('drop-before','drop-after','drop-inside','drag-over');
+}
+function treeDropAt(element,clientY,source) {
+  const target=element?.closest('.tree-row,.tree-root');
+  if(!target||!target.closest('.library-tree')||!source)return null;
+  if(target.dataset.dragKind===source.kind&&target.dataset.id===source.id)return null;
+  let parentId=null,before=null,placement='inside',marker=target;
+  if(!target.classList.contains('tree-root')) {
+    const kind=target.dataset.dragKind,id=target.dataset.id,rect=target.getBoundingClientRect(),fraction=(clientY-rect.top)/rect.height;
+    placement=kind==='folder'&&fraction>=.25&&fraction<=.75?'inside':fraction<.5?'before':'after';
+    if(placement==='inside')parentId=id;
+    else {
+      parentId=target.dataset.parentId||null;
+      const siblings=Model.directoryItems(library,parentId),index=siblings.findIndex(entry=>entry.kind===kind&&entry.item.id===id);
+      const anchor=siblings[placement==='before'?index:index+1];before=anchor?{kind:anchor.kind,id:anchor.item.id}:null;
+      if(placement==='after'&&kind==='folder'){
+        const depth=Number(target.style.getPropertyValue('--depth'));let next=target.nextElementSibling;
+        while(next?.classList.contains('tree-row')&&Number(next.style.getPropertyValue('--depth'))>depth){marker=next;next=next.nextElementSibling;}
+      }
+    }
+  }
+  if(source.kind==='folder'){
+    let ancestor=parentId;const seen=new Set();
+    while(ancestor&&!seen.has(ancestor)){if(ancestor===source.id)return null;seen.add(ancestor);ancestor=library.folders.find(folder=>folder.id===ancestor)?.parentId;}
+  }
+  return {parentId,before,placement,marker};
+}
+function paintTreeDrop(drop) {
+  clearTreeDrop();if(drop)drop.marker.classList.add('drop-'+drop.placement);
+}
+function commitTreeMove(source,destination) {
+  if(ui.quiz)return;
+  const item=(source.kind==='folder'?library.folders:library.books).find(item=>item.id===source.id);if(!item)return;
+  const previousParent=source.kind==='folder'?item.parentId:item.folderId;
+  const signature=entries=>entries.map(entry=>entry.kind+':'+entry.item.id).join('|');
+  const oldOrder=signature(Model.directoryItems(library,destination.parentId));
+  const copy=structuredClone(library);Model.moveLibraryItem(copy,source,{parentId:destination.parentId,before:destination.before});
+  if(previousParent===destination.parentId&&oldOrder===signature(Model.directoryItems(copy,destination.parentId)))return;
+  snapshot();library=copy;
+  if(source.kind==='book'&&source.id===ui.bookId)ui.folderId=destination.parentId;
+  revealFolder(destination.parentId);if(destination.parentId)ui.expanded.add(destination.parentId);
+  changed(previousParent===destination.parentId?'並び順を変更しました。':'移動しました。');
+}
+function stopTreeDrag() {
+  const drag=treeDrag;treeDrag=null;
+  if(drag){cancelAnimationFrame(drag.frame);try{drag.handle.releasePointerCapture(drag.pointerId);}catch{}drag.ghost?.remove();drag.row.classList.remove('drag-source');}
+  document.body.classList.remove('tree-dragging');clearTreeDrop();return drag;
+}
+function updateTreeDrag() {
+  const drag=treeDrag;if(!drag?.active)return;
+  drag.ghost.style.left=Math.min(drag.x+12,window.innerWidth-drag.ghost.offsetWidth-8)+'px';
+  drag.ghost.style.top=Math.max(4,Math.min(drag.y+12,window.innerHeight-drag.ghost.offsetHeight-8))+'px';
+  drag.destination=treeDropAt(document.elementFromPoint(drag.x,drag.y),drag.y,drag.source);paintTreeDrop(drag.destination);
+}
+function autoScrollTree() {
+  const drag=treeDrag;if(!drag?.active)return;
+  const sidebar=$('.sidebar');
+  if(sidebar){
+    const bounds=sidebar.getBoundingClientRect(),inside=drag.x>=bounds.left&&drag.x<=bounds.right;
+    const ownScroll=sidebar.scrollHeight>sidebar.clientHeight+1&&['auto','scroll'].includes(getComputedStyle(sidebar).overflowY);
+    const top=Math.max(0,bounds.top),bottom=Math.min(window.innerHeight,bounds.bottom),band=44;
+    const speed=inside?(drag.y<top+band?-Math.min(12,Math.max(0,(top+band-drag.y)/3)):drag.y>bottom-band?Math.min(12,Math.max(0,(drag.y-bottom+band)/3)):0):0;
+    if(speed){if(ownScroll)sidebar.scrollTop+=speed;else window.scrollBy(0,speed);updateTreeDrag();}
+  }
+  drag.frame=requestAnimationFrame(autoScrollTree);
+}
+document.addEventListener('click',event=>{
+  if(performance.now()<suppressTreeClickUntil){event.preventDefault();event.stopImmediatePropagation();suppressTreeClickUntil=0;}
+},true);
+document.addEventListener('pointerdown',event=>{
+  cancelledTreePointer=null;
+  const handle=event.target.closest('.tree-drag-handle');if(!handle||ui.quiz||event.button!==0||!event.isPrimary)return;
+  event.preventDefault();
+  const row=handle.closest('[data-drag-kind]');
+  treeDrag={handle,row,pointerId:event.pointerId,source:{kind:row.dataset.dragKind,id:row.dataset.id},startX:event.clientX,startY:event.clientY,x:event.clientX,y:event.clientY,active:false,frame:0,destination:null};
+  handle.setPointerCapture(event.pointerId);handle.focus({preventScroll:true});
+});
+document.addEventListener('pointermove',event=>{
+  const drag=treeDrag;if(!drag||event.pointerId!==drag.pointerId)return;event.preventDefault();drag.x=event.clientX;drag.y=event.clientY;
+  if(!drag.active&&Math.hypot(drag.x-drag.startX,drag.y-drag.startY)>=6){
+    drag.active=true;drag.row.classList.add('drag-source');document.body.classList.add('tree-dragging');
+    drag.ghost=document.createElement('div');drag.ghost.className='tree-drag-ghost';drag.ghost.textContent=$('.tree-label span',drag.row)?.textContent||'';document.body.append(drag.ghost);
+    drag.frame=requestAnimationFrame(autoScrollTree);
+  }
+  updateTreeDrag();
+});
+document.addEventListener('pointerup',event=>{
+  if(cancelledTreePointer===event.pointerId){cancelledTreePointer=null;suppressTreeClickUntil=performance.now()+300;event.preventDefault();return;}
+  if(!treeDrag||event.pointerId!==treeDrag.pointerId)return;event.preventDefault();
+  if(treeDrag.active){treeDrag.x=event.clientX;treeDrag.y=event.clientY;updateTreeDrag();}
+  const drag=stopTreeDrag();suppressTreeClickUntil=performance.now()+300;
+  try{if(drag.active){if(drag.destination)commitTreeMove(drag.source,drag.destination);}else itemOrderDialog(drag.source.kind,drag.source.id);}catch(error){toast(error.message,'error');}
+});
+document.addEventListener('pointercancel',event=>{if(treeDrag?.pointerId===event.pointerId)stopTreeDrag();});
+document.addEventListener('lostpointercapture',event=>{if(treeDrag?.pointerId===event.pointerId)stopTreeDrag();});
+document.addEventListener('dragstart',event=>{
+  const row=event.target.closest('[data-drag-kind]');if(!row)return;
+  if(ui.quiz||treeDrag||event.target.closest('.tree-drag-handle')){event.preventDefault();return;}
+  nativeTreeSource={kind:row.dataset.dragKind,id:row.dataset.id};event.dataTransfer.setData('application/x-joseki',JSON.stringify(nativeTreeSource));event.dataTransfer.effectAllowed='move';row.classList.add('drag-source');
+});
+document.addEventListener('dragover',event=>{
+  const zone=event.target.closest('.dropzone');if(zone){event.preventDefault();zone.classList.add('drag-over');return;}
+  if(!nativeTreeSource||ui.quiz)return;
+  const destination=treeDropAt(event.target,event.clientY,nativeTreeSource);paintTreeDrop(destination);
+  if(destination){event.preventDefault();event.dataTransfer.dropEffect='move';}
+});
+document.addEventListener('dragleave',event=>{event.target.closest('.dropzone')?.classList.remove('drag-over');if(!event.relatedTarget?.closest?.('.library-tree'))clearTreeDrop();});
+document.addEventListener('dragend',()=>{nativeTreeSource=null;clearTreeDrop();for(const row of $$('.drag-source'))row.classList.remove('drag-source');});
 document.addEventListener('drop',async event=>{
   const zone=event.target.closest('.dropzone');if(zone){event.preventDefault();zone.classList.remove('drag-over');try{await prepareImport(event.dataTransfer.files[0]);}catch(err){$('.dialog-error').textContent=err.message;}return;}
-  const target=event.target.closest('[data-drop-folder]');if(!target||ui.quiz)return;event.preventDefault();target.classList.remove('drag-over');
-  try{const source=JSON.parse(event.dataTransfer.getData('application/x-joseki'));const folderId=target.dataset.dropFolder||null;const copy=structuredClone(library);if(source.kind==='book')Model.moveBook(copy,source.id,folderId);else Model.moveFolder(copy,source.id,folderId);snapshot();library=copy;revealFolder(folderId);if(folderId)ui.expanded.add(folderId);changed('移動しました。');}catch(err){toast(err.message,'error');}
+  if(!nativeTreeSource||ui.quiz)return;event.preventDefault();
+  const source=nativeTreeSource,destination=treeDropAt(event.target,event.clientY,source);nativeTreeSource=null;clearTreeDrop();
+  for(const row of $$('.drag-source'))row.classList.remove('drag-source');
+  if(destination)try{commitTreeMove(source,destination);}catch(error){toast(error.message,'error');}
 });
 window.addEventListener('beforeunload',event=>{if(storageReady&&library&&saveStatus!=='saved'&&!recoveryProtected){event.preventDefault();event.returnValue='';}});
 window.addEventListener('pagehide',()=>{if(library&&saveStatus==='saving')persist(true);});

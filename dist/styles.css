@@ -921,3 +921,159 @@ h1, h2, h3, p { overflow-wrap: anywhere; }
   .workspace.has-book .hands:has(.hand-piece:nth-child(6)) .hand-pieces { gap: 2px; }
   .workspace.has-book .hands:has(.hand-piece:nth-child(6)) .hand-piece { padding-inline: 2px; }
 }
+
+/* The history sits after the playing surface, so the first mobile screen stays intact. */
+.history-panel { margin-top: 18px; }
+.history-panel > .panel-heading { min-height: 44px; padding: 6px 12px; }
+.history-current { min-height: 32px; padding: 3px 0 3px 8px; font-size: 13px; }
+.move-history-list {
+  height: clamp(240px, 52dvh, 420px);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y pinch-zoom;
+  scrollbar-width: thin;
+  scrollbar-color: #b3c1cc transparent;
+  scrollbar-gutter: stable;
+}
+.move-history-list:focus-visible { outline-offset: -3px; }
+.history-row {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  border-bottom: 1px solid #edf1f4;
+  color: #26394a;
+  background: white;
+}
+.history-row:last-child { border-bottom: 0; }
+.history-row.is-future { color: #617483; background: #fbfcfd; }
+.history-row.is-current { color: white; background: #1763ac; border-bottom-color: #1763ac; }
+.history-move {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  gap: 12px;
+  min-width: 0;
+  min-height: 40px;
+  padding: 7px 12px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  line-height: 1.5;
+}
+.history-number {
+  flex: 0 0 3ch;
+  color: #7b8c99;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.history-move-label { min-width: 0; font-size: 16px; font-weight: 500; }
+.history-branch {
+  display: grid;
+  place-items: center;
+  flex: 0 0 40px;
+  width: 40px;
+  min-height: 40px;
+  padding: 4px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: #39705b;
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1;
+}
+.history-loop { flex: 0 0 auto; padding: 0 12px 0 2px; color: #7b8c99; font-size: 20px; line-height: 1; }
+.history-row.is-current .history-number,
+.history-row.is-current .history-branch,
+.history-row.is-current .history-loop { color: inherit; }
+.history-move:hover, .history-branch:hover { background: #174c470a; }
+.history-row.is-current .history-move:hover,
+.history-row.is-current .history-branch:hover { background: #ffffff15; }
+.history-move:focus-visible, .history-branch:focus-visible { position: relative; z-index: 1; outline-offset: -3px; }
+.history-row.is-current button:focus-visible { outline-color: #d5e9ff; }
+.history-branch-choices { display: grid; gap: 8px; }
+.history-branch-choice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: white;
+  color: var(--ink);
+  font-size: 16px;
+  text-align: left;
+}
+.history-branch-choice:hover { border-color: #9bb8a8; background: #f5f9f6; }
+.history-branch-choice.chosen { border-color: #7aab93; background: var(--green-pale); color: var(--green); }
+.history-branch-choice > small { flex: 0 0 auto; color: var(--muted); font-size: 12px; }
+
+/* Only the grip captures touch dragging; the rest of each row can still scroll. */
+.tree-row { position: relative; }
+.tree-drag-handle {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 24px;
+  width: 24px;
+  height: 24px;
+  padding: 3px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #91a298;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.tree-drag-handle > svg { width: 16px; height: 16px; pointer-events: none; }
+.tree-drag-handle:hover, .tree-drag-handle:focus-visible { background: #174c470d; color: var(--green); }
+.tree-drag-handle:active { cursor: grabbing; }
+.tree-row.drag-source { opacity: .42; }
+.tree-row.drop-before::before,
+.tree-row.drop-after::after {
+  content: '';
+  position: absolute;
+  z-index: 3;
+  right: 4px;
+  left: 4px;
+  height: 3px;
+  border-radius: 2px;
+  background: #258563;
+  pointer-events: none;
+}
+.tree-row.drop-before::before { top: -3px; }
+.tree-row.drop-after::after { bottom: -3px; }
+.tree-row.drop-inside, .tree-root.drop-inside { border-color: #72a486; background: #e7f3e9; box-shadow: inset 0 0 0 1px #72a486; }
+body.tree-dragging, body.tree-dragging * { cursor: grabbing !important; user-select: none !important; -webkit-user-select: none !important; }
+.tree-drag-ghost {
+  position: fixed;
+  z-index: 200;
+  max-width: min(240px, 75vw);
+  padding: 7px 12px;
+  overflow: hidden;
+  border: 1px solid #8fb09d;
+  border-radius: 8px;
+  background: #f6fbf8;
+  color: var(--green);
+  box-shadow: 0 4px 16px #173d3529;
+  font-size: 14px;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+@media (max-width: 720px) {
+  .history-panel { width: 100%; max-width: 506px; margin: 14px auto 0; border-radius: 10px; }
+  .history-move { gap: 10px; padding-inline: 10px; }
+  .tree-drag-handle { flex-basis: 28px; width: 28px; height: 28px; }
+}
