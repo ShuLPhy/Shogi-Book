@@ -1,5 +1,5 @@
 /* All app files belong to one release. scripts/prepare-release.mjs stamps this value. */
-const CACHE_REVISION = 'a80aa32258692dc584c6';
+const CACHE_REVISION = 'bcd5a0b3007f8d7f8361';
 const BASE = new URL('./', self.location.href);
 const CACHE_PREFIX = `joseki-note:${encodeURIComponent(BASE.pathname)}:`;
 const CACHE_NAME = CACHE_PREFIX + CACHE_REVISION;

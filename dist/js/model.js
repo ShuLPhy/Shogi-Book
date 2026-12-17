@@ -15,6 +15,7 @@ const DATABASE_NAME = 'joseki-notebook';
 const DATABASE_VERSION = 1;
 const STORE_NAME = 'workspace';
 const LIBRARY_KEY = 'library';
+const FOLDER_LAYOUT_VERSION = 1;
 const own = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const clone = value => typeof structuredClone === 'function'
@@ -169,7 +170,7 @@ export function id() {
 }
 
 export function emptyLibrary() {
-  return { format: LIBRARY_FORMAT, version: 2, folders: [], books: [], activeBookId: null };
+  return { format: LIBRARY_FORMAT, version: 2, folderLayoutVersion: FOLDER_LAYOUT_VERSION, folders: [], books: [], activeBookId: null };
 }
 
 /** Mixed sibling order; legacy entries keep their original folders-then-books order. */
@@ -586,6 +587,9 @@ export function validateLibrary(raw) {
       || !Array.isArray(source.folders) || !Array.isArray(source.books)) {
     fail('対応していないライブラリのバックアップ形式です。');
   }
+  if (source.folderLayoutVersion !== undefined && source.folderLayoutVersion !== FOLDER_LAYOUT_VERSION) {
+    fail('対応していないフォルダ構造のバックアップ形式です。');
+  }
   const library = emptyLibrary();
   const ids = new Set();
   for (const rawFolder of source.folders) {
@@ -624,6 +628,19 @@ export function validateLibrary(raw) {
     ? source.activeBookId : library.books[0]?.id ?? null;
   for (const parentId of [null, ...library.folders.map(folder => folder.id)]) {
     setDirectoryOrder(directoryItems(library, parentId));
+  }
+  // Earlier releases displayed an implicit "自分の定跡" above all stored roots.
+  // Make that container a normal folder once, keeping every existing identity,
+  // annotation and sibling order. A same-named old folder is still its child.
+  if (source.folderLayoutVersion === undefined) {
+    const previousRoots = directoryItems(library);
+    let rootId = id();
+    while (ids.has(rootId)) rootId = id();
+    library.folders.push({ id: rootId, name: '自分の定跡', parentId: null, order: 0 });
+    for (const { kind, item } of previousRoots) {
+      if (kind === 'folder') item.parentId = rootId;
+      else item.folderId = rootId;
+    }
   }
   return library;
 }
@@ -668,7 +685,12 @@ export async function loadLibrary() {
     transaction.onerror = () => reject(transaction.error || new Error('定跡を読み込めませんでした。'));
     transaction.onabort = () => reject(transaction.error || new Error('定跡の読み込みが中断されました。'));
   });
-  return stored === null ? null : validateLibrary(stored);
+  if (stored === null) return null;
+  const library = validateLibrary(stored);
+  // Persist the migration before exposing the new folder IDs to view state.
+  // IndexedDB commits this snapshot atomically; a failed write keeps the old one.
+  if (stored.folderLayoutVersion === undefined) await saveLibrary(library);
+  return library;
 }
 
 /** Capture now, then write snapshots in order; the returned promise reports this save. */

@@ -31,11 +31,13 @@ test('seed contains two small sample books in the requested folder hierarchy', (
   assert.equal(library.books.length, 2);
   const main = library.books.find(book => book.id === bookId);
   assert.equal(main.title, '四間飛車の基本形');
-  assert.deepEqual(folderPath(library, main.folderId), ['先手', '四間飛車', '対抗系']);
+  assert.deepEqual(folderPath(library, main.folderId), ['自分の定跡', '先手', '四間飛車', '対抗系']);
   const exchange = library.books.find(book => book.id !== bookId);
   assert.equal(exchange.title, '角交換までの一例');
-  assert.deepEqual(folderPath(library, exchange.folderId), ['先手', '相居飛車', '角換わり']);
-  assert(library.folders.some(folder => folder.name === '後手' && folder.parentId === null));
+  assert.deepEqual(folderPath(library, exchange.folderId), ['自分の定跡', '先手', '相居飛車', '角換わり']);
+  const personal = library.folders.find(folder => folder.name === '自分の定跡' && folder.parentId === null);
+  assert(personal);
+  assert(library.folders.some(folder => folder.name === '後手' && folder.parentId === personal.id));
   assert.equal(library.activeBookId, bookId);
   assert.equal(path.length, 5);
   assert.match(main.nodes[main.root].comment, /サンプル/);

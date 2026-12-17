@@ -1077,3 +1077,7 @@ body.tree-dragging, body.tree-dragging * { cursor: grabbing !important; user-sel
   .history-move { gap: 10px; padding-inline: 10px; }
   .tree-drag-handle { flex-basis: 28px; width: 28px; height: 28px; }
 }
+
+/* The library root is a selectable destination; personal books are a real folder. */
+.tree-root { width: 100%; background: transparent; text-align: left; }
+.tree-root.selected:not(.drop-inside) { background: var(--green-pale); border-color: #dfece5; color: var(--green); }

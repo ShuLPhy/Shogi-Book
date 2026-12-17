@@ -15,12 +15,13 @@ function addLine(book, moves) {
 /** Small, explicitly labelled examples used only when no saved library exists. */
 export function createDemoLibrary() {
   const library = emptyLibrary();
-  const sente = createFolder(library, '先手');
+  const personal = createFolder(library, '自分の定跡');
+  const sente = createFolder(library, '先手', personal.id);
   const shiken = createFolder(library, '四間飛車', sente.id);
   const taikou = createFolder(library, '対抗系', shiken.id);
   const ibisha = createFolder(library, '相居飛車', sente.id);
   const kakugawari = createFolder(library, '角換わり', ibisha.id);
-  createFolder(library, '後手');
+  createFolder(library, '後手', personal.id);
 
   const mainBook = createBook(library, '四間飛車の基本形', taikou.id);
   const a = addLine(mainBook, [

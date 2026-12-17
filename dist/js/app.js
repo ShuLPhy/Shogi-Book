@@ -56,7 +56,7 @@ function folderPath(id) {
   while(id && !seen.has(id)) { seen.add(id); const f=library.folders.find(x=>x.id===id); if(!f)break; parts.unshift(f);id=f.parentId; }
   return parts;
 }
-const folderName = id => ['自分の定跡',...folderPath(id).map(f=>f.name)].join(' / ');
+const folderName = id => folderPath(id).map(f=>f.name).join(' / ') || '最上位';
 function revealFolder(id) { for(const f of folderPath(id)) ui.expanded.add(f.id); }
 function storeView() {
   try {localStorage.setItem('joseki-note:view:v1',JSON.stringify({bookId:ui.bookId,path:ui.path,flipped:ui.flipped,expanded:[...ui.expanded]}));}catch{}
@@ -127,7 +127,7 @@ function renderTree() {
     return html;
   }
   const html=level(null);
-  target.innerHTML=`<div class="tree-root" data-drop-folder="" data-action="root-folder">${icon('folder')}<span>自分の定跡</span><span class="tree-meta">${library.books.length}</span></div>${html||'<p class="tree-empty">'+(query?'一致する定跡帳がありません':'フォルダや定跡帳を追加できます')+'</p>'}`;
+  target.innerHTML=`<button type="button" class="tree-root ${ui.folderId===null?'selected':''}" data-drop-folder="" data-action="root-folder" aria-pressed="${ui.folderId===null}">${icon('folder')}<span>最上位</span><span class="tree-meta">${library.books.length}</span></button>${html||'<p class="tree-empty">'+(query?'一致する定跡帳がありません':'フォルダや定跡帳を追加できます')+'</p>'}`;
 }
 function renderSidebar() {
   const marks=library.books.reduce((n,b)=>n+markedCount(b),0);
@@ -248,7 +248,7 @@ function renderWorkspace() {
   const book=currentBook();
   if(!book)return `<main class="workspace"><div class="library-empty">${icon('book')}<h1>定跡帳がありません</h1><div>${button('new-book','定跡帳を作成','plus','primary')}${button('import','ファイルを読み込む','upload')}</div></div>${renderWorkspaceFooter()}</main>`;
   const key=currentKey(),q=ui.quiz,folds=folderPath(book.folderId);
-  return `<main class="workspace has-book ${q?'is-quiz':''}"><div class="workspace-head"><nav class="breadcrumbs" aria-label="現在のフォルダ"><span>自分の定跡</span>${folds.map(f=>`${icon('chevronRight')}<button data-action="reveal-folder" data-id="${esc(f.id)}">${esc(f.name)}</button>`).join('')}</nav><div class="title-line"><h1>${esc(book.title)}</h1><div class="book-actions">${button('export-diagram','分岐図を出力','file','ghost small',q?'disabled':'')}${iconButton('book-settings','定跡帳の設定','more',q?'disabled':'')}</div></div><div class="book-meta"><span>${localeCount(Object.keys(book.nodes).length)} 局面</span><i>·</i><span>${localeCount(edgeCount(book))} 手</span><i>·</i><span>${icon('check')} ${markedCount(book)} 局面をチェック</span>${ui.undo.length&&!q?`<button class="undo-button" data-action="undo">${icon('undo')}元に戻す</button>`:''}</div></div>${!storageReady?'<div class="error-box">保存データを開けなかったため自動保存を停止しています。JSONバックアップを読み込み直してください。</div>':''}${q?`<div class="quiz-banner"><div>${icon('quiz')}<strong>復習モード</strong></div>${button('quiz-end','復習を終了','close','ghost small')}</div>`:''}<div class="work-grid"><div class="board-column">${renderBoard(book,key)}${renderNote(book,key)}</div><div class="right-column">${q?renderQuiz(book,key):renderIncoming(book,key)+renderMoves(book,key)}</div>${renderMobileFlows(book,key)}</div>${q?'':renderMoveHistory(book)}${renderWorkspaceFooter()}</main>`;
+  return `<main class="workspace has-book ${q?'is-quiz':''}"><div class="workspace-head"><nav class="breadcrumbs" aria-label="現在のフォルダ"><span>ライブラリ</span>${folds.map(f=>`${icon('chevronRight')}<button data-action="reveal-folder" data-id="${esc(f.id)}">${esc(f.name)}</button>`).join('')}</nav><div class="title-line"><h1>${esc(book.title)}</h1><div class="book-actions">${button('export-diagram','分岐図を出力','file','ghost small',q?'disabled':'')}${iconButton('book-settings','定跡帳の設定','more',q?'disabled':'')}</div></div><div class="book-meta"><span>${localeCount(Object.keys(book.nodes).length)} 局面</span><i>·</i><span>${localeCount(edgeCount(book))} 手</span><i>·</i><span>${icon('check')} ${markedCount(book)} 局面をチェック</span>${ui.undo.length&&!q?`<button class="undo-button" data-action="undo">${icon('undo')}元に戻す</button>`:''}</div></div>${!storageReady?'<div class="error-box">保存データを開けなかったため自動保存を停止しています。JSONバックアップを読み込み直してください。</div>':''}${q?`<div class="quiz-banner"><div>${icon('quiz')}<strong>復習モード</strong></div>${button('quiz-end','復習を終了','close','ghost small')}</div>`:''}<div class="work-grid"><div class="board-column">${renderBoard(book,key)}${renderNote(book,key)}</div><div class="right-column">${q?renderQuiz(book,key):renderIncoming(book,key)+renderMoves(book,key)}</div>${renderMobileFlows(book,key)}</div>${q?'':renderMoveHistory(book)}${renderWorkspaceFooter()}</main>`;
 }
 function render() {
   if(!library)return;
@@ -289,11 +289,23 @@ function closeDialog() {
   focus?.focus?.({preventScroll:true});
 }
 function folderOptions(selected=null,excluded=null) {
-  const descendants=new Set(excluded?[excluded]:[]);let add=true;while(add){add=false;for(const f of library.folders)if(descendants.has(f.parentId)&&!descendants.has(f.id)){descendants.add(f.id);add=true;}}
-  return `<option value="">自分の定跡</option>`+library.folders.filter(f=>!descendants.has(f.id)).map(f=>`<option value="${esc(f.id)}" ${f.id===selected?'selected':''}>${esc(folderName(f.id))}</option>`).join('');
+  const options=[`<option value="" ${selected===null?'selected':''}>最上位</option>`],pending=Model.directoryItems(library,null).reverse();
+  while(pending.length){
+    const {kind,item}=pending.pop();if(kind!=='folder'||item.id===excluded)continue;
+    options.push(`<option value="${esc(item.id)}" ${item.id===selected?'selected':''}>${esc(folderName(item.id))}</option>`);
+    pending.push(...Model.directoryItems(library,item.id).reverse());
+  }
+  return options.join('');
+}
+function revealCreatedFolder(id) {
+  const sidebar=$('.sidebar'),row=$$('.folder-row').find(element=>element.dataset.id===id);
+  if(!sidebar||!row||sidebar.scrollHeight<=sidebar.clientHeight)return;
+  const bounds=sidebar.getBoundingClientRect(),position=row.getBoundingClientRect();
+  if(position.top<bounds.top)sidebar.scrollTop+=position.top-bounds.top-8;
+  else if(position.bottom>bounds.bottom)sidebar.scrollTop+=position.bottom-bounds.bottom+8;
 }
 function newFolderDialog() {
-  openDialog('フォルダを作成',`<label class="form-field"><span>フォルダ名</span><input name="name" required maxlength="160" placeholder="例：四間飛車 / 対抗系" autofocus></label><p class="help-text">「/」で区切ると、複数階層をまとめて作れます。</p><label class="form-field"><span>作成する場所</span><select name="parent">${folderOptions(ui.folderId)}</select></label>`,{submit:'作成する',onSubmit:fd=>{const names=String(fd.get('name')).split('/').map(s=>s.trim()).filter(Boolean);if(!names.length)throw Error('フォルダ名を入力してください。');const copy=structuredClone(library);let parent=fd.get('parent')||null;for(const name of names){let f=copy.folders.find(f=>f.parentId===parent&&f.name===name);if(!f)f=Model.createFolder(copy,name,parent);ui.expanded.add(f.id);parent=f.id;}snapshot();library=copy;ui.folderId=parent;revealFolder(parent);closeDialog();changed('フォルダを作成しました。');}});
+  openDialog('フォルダを作成',`<label class="form-field"><span>フォルダ名</span><input name="name" required maxlength="160" placeholder="例：四間飛車 / 対抗系" autofocus></label><p class="help-text">「/」で区切ると、複数階層をまとめて作れます。</p><label class="form-field"><span>作成する場所</span><select name="parent">${folderOptions(ui.folderId)}</select></label>`,{submit:'作成する',onSubmit:fd=>{const names=String(fd.get('name')).split('/').map(s=>s.trim()).filter(Boolean);if(!names.length)throw Error('フォルダ名を入力してください。');const copy=structuredClone(library);let parent=fd.get('parent')||null;for(const name of names){let f=copy.folders.find(f=>f.parentId===parent&&f.name===name);if(!f)f=Model.createFolder(copy,name,parent);ui.expanded.add(f.id);parent=f.id;}snapshot();library=copy;ui.folderId=parent;ui.search='';revealFolder(parent);closeDialog();changed('フォルダを作成しました。');revealCreatedFolder(parent);}});
 }
 function newBookDialog() {
   openDialog('新しい定跡帳',`<label class="form-field"><span>定跡帳の名前</span><input name="title" required maxlength="160" placeholder="例：四間飛車 対急戦" autofocus></label><label class="form-field"><span>保存する場所</span><select name="folder">${folderOptions(ui.folderId)}</select></label><p class="help-text">平手の初期局面から始めます。盤上で指した手が自動で登録されます。</p>`,{submit:'作成する',onSubmit:fd=>{snapshot();const book=Model.createBook(library,String(fd.get('title')).trim(),fd.get('folder')||null);closeDialog();selectBook(book.id);changed('定跡帳を作成しました。');}});
@@ -384,7 +396,7 @@ function applyImport(fd) {
 function exportDialog(kind='book') {
   const book=currentBook();if(!book&&kind!=='library')return;
   const initial=kind==='diagram'?'pdf':kind==='library'?'library':'json';
-  openDialog('書き出し',`<div class="file-summary">${icon('download')}<div><strong>${esc(book?.title||'自分の定跡')}</strong><p>用途に合わせて形式を選べます。</p></div></div><label class="form-field"><span>ファイル形式</span><select name="format" id="export-format"><option value="pdf" ${initial==='pdf'?'selected':''}>PDF — 進行・分岐の一覧図</option><option value="text">テキスト — 進行・分岐の一覧図</option><option value="kif">KIF — 棋譜と変化手順</option><option value="json" ${initial==='json'?'selected':''}>JSON — この定跡帳を完全保存</option><option value="library" ${initial==='library'?'selected':''}>JSON — ライブラリ全体のバックアップ</option></select></label><div id="export-specific"></div>`,{submit:'ファイルを保存',onSubmit:fd=>performExport(fd),wide:false});
+  openDialog('書き出し',`<div class="file-summary">${icon('download')}<div><strong>${esc(kind==='library'?'ライブラリ全体':book?.title||'ライブラリ全体')}</strong><p>用途に合わせて形式を選べます。</p></div></div><label class="form-field"><span>ファイル形式</span><select name="format" id="export-format"><option value="pdf" ${initial==='pdf'?'selected':''}>PDF — 進行・分岐の一覧図</option><option value="text">テキスト — 進行・分岐の一覧図</option><option value="kif">KIF — 棋譜と変化手順</option><option value="json" ${initial==='json'?'selected':''}>JSON — この定跡帳を完全保存</option><option value="library" ${initial==='library'?'selected':''}>JSON — ライブラリ全体のバックアップ</option></select></label><div id="export-specific"></div>`,{submit:'ファイルを保存',onSubmit:fd=>performExport(fd),wide:false});
   renderExportOptions();
 }
 function renderExportOptions() {
@@ -400,7 +412,7 @@ function download(data,name,mime) {
 }
 async function performExport(fd) {
   const format=fd.get('format'),book=currentBook();let data,mime,filename,warnings=[];
-  if(format==='library'){data=JSON.stringify(library,null,2);mime='application/json';filename=`自分の定跡_${new Date().toLocaleDateString('sv-SE')}.json`;}
+  if(format==='library'){data=JSON.stringify(library,null,2);mime='application/json';filename=`ライブラリ全体_${new Date().toLocaleDateString('sv-SE')}.json`;}
   else if(format==='json'){data=JSON.stringify(Model.exportBook(book),null,2);mime='application/json';filename=`${safeFilename(book.title)}.json`;}
   else if(format==='kif'){
     const result=exportKIF(book,{path:[...ui.path],mode:fd.get('mode'),title:book.title,maxLines:50000});warnings=result.warnings||[];
@@ -433,7 +445,7 @@ function startQuiz(fd) {
 }
 function nextQuestion(){const q=ui.quiz;if(!q)return;if(!q.bag.length){q.bag=shuffle(q.pool);if(q.bag.length>1&&`${q.bag.at(-1).bookId}:${q.bag.at(-1).key}`===q.last)[q.bag[0],q.bag[q.bag.length-1]]=[q.bag[q.bag.length-1],q.bag[0]];}const entry=q.bag.pop();q.last=`${entry.bookId}:${entry.key}`;q.number++;q.revealed=false;q.feedback=null;ui.bookId=entry.bookId;ui.path=[...entry.path];ui.folderId=currentBook().folderId;ui.selected=null;revealFolder(ui.folderId);render();}
 function endQuiz(restore=true){const before=ui.quiz?.before;ui.quiz=null;ui.selected=null;if(restore&&before)selectBook(before.bookId,before.path);else{storeView();render();}}
-function helpDialog(){openDialog('定跡ノートの使い方',`<div class="help-sections"><h3>手順を登録する</h3><p>盤上の駒を選び、移動先を押します。「戻る」で戻って別の手を指すと、候補手が増えます。同じ局面は自動で合流し、コメントと続きが共有されます。</p><h3>手順一覧をたどる</h3><p>盤面の下へスクロールすると手順一覧が現れます。手を押すとその局面へ移動し、「※」から別の候補を選ぶと主手順を切り替えられます。</p><h3>途中局面から定跡を作る</h3><p>メニューの「この局面から定跡を作成」で、表示中の局面を開始局面にした新しい定跡帳を作れます。続きの手順・分岐もコピーするかを選べます。</p><h3>合流前の経路を選ぶ</h3><p>「この局面への経路」に、直接つながる直前の手が並びます。経路を押すと、その手を指す前の局面へ戻れます。</p><h3>覚えたい局面だけ復習する</h3><p>盤上の「出題にチェック」をオンにし、「次の一手」でチェックした局面のみを選びます。次の指し手が未登録の局面は出題されません。</p><h3>フォルダで整理する</h3><p>フォルダ名を / で区切って、階層をまとめて作れます。定跡帳とフォルダは、右端のつまみをドラッグして並べ替えられます。行の上下で前後に挿入し、フォルダ中央で中へ移動します。つまみを押して上下へ動かすこともできます。</p><h3>PDF・棋譜・バックアップ</h3><p>「分岐図を出力」から、全体または表示中の局面以降をPDF・テキストにできます。分岐点に番号を付け、合流と循環は対応する見出しへつなぎます。KIFは棋譜交換用、JSONは出題チェックやフォルダも残す完全バックアップ用です。</p><h3>保存について</h3><p>データはこのブラウザのIndexedDBに自動保存されます。他の端末や別ブラウザとは同期されません。ブラウザのデータを消す前に、ライブラリ全体のJSONを保存してください。評価値は手動入力で、自動解析エンジンは搭載していません。</p><h3>キーボード</h3><p>←：戻る　→：先頭の候補へ　Home：初期局面<br>F：盤面反転　M：出題チェック　Ctrl / ⌘ + Z：操作を元に戻す</p><p class="help-text">千日手・連続王手の終局判定は行いません。PDFは画像方式のため、文字検索にはテキスト版をご利用ください。</p></div>`,{wide:true,footer:button('close-dialog','閉じる',null,'primary')});}
+function helpDialog(){openDialog('定跡ノートの使い方',`<div class="help-sections"><h3>手順を登録する</h3><p>盤上の駒を選び、移動先を押します。「戻る」で戻って別の手を指すと、候補手が増えます。同じ局面は自動で合流し、コメントと続きが共有されます。</p><h3>手順一覧をたどる</h3><p>盤面の下へスクロールすると手順一覧が現れます。手を押すとその局面へ移動し、「※」から別の候補を選ぶと主手順を切り替えられます。</p><h3>途中局面から定跡を作る</h3><p>メニューの「この局面から定跡を作成」で、表示中の局面を開始局面にした新しい定跡帳を作れます。続きの手順・分岐もコピーするかを選べます。</p><h3>合流前の経路を選ぶ</h3><p>「この局面への経路」に、直接つながる直前の手が並びます。経路を押すと、その手を指す前の局面へ戻れます。</p><h3>覚えたい局面だけ復習する</h3><p>盤上の「出題にチェック」をオンにし、「次の一手」でチェックした局面のみを選びます。次の指し手が未登録の局面は出題されません。</p><h3>フォルダで整理する</h3><p>作成する場所を「最上位」にすると、「自分の定跡」と同じ階層にフォルダを作れます。フォルダ名を / で区切って、階層をまとめて作れます。定跡帳とフォルダは、右端のつまみをドラッグして並べ替えられます。行の上下で前後に挿入し、フォルダ中央で中へ移動します。つまみを押して上下へ動かすこともできます。</p><h3>PDF・棋譜・バックアップ</h3><p>「分岐図を出力」から、全体または表示中の局面以降をPDF・テキストにできます。分岐点に番号を付け、合流と循環は対応する見出しへつなぎます。KIFは棋譜交換用、JSONは出題チェックやフォルダも残す完全バックアップ用です。</p><h3>保存について</h3><p>データはこのブラウザのIndexedDBに自動保存されます。他の端末や別ブラウザとは同期されません。ブラウザのデータを消す前に、ライブラリ全体のJSONを保存してください。評価値は手動入力で、自動解析エンジンは搭載していません。</p><h3>キーボード</h3><p>←：戻る　→：先頭の候補へ　Home：初期局面<br>F：盤面反転　M：出題チェック　Ctrl / ⌘ + Z：操作を元に戻す</p><p class="help-text">千日手・連続王手の終局判定は行いません。PDFは画像方式のため、文字検索にはテキスト版をご利用ください。</p></div>`,{wide:true,footer:button('close-dialog','閉じる',null,'primary')});}
 
 async function handleAction(action,el) {
   const book=currentBook(),key=currentKey(),index=Number(el?.dataset?.index),edge=book?.edges[key]?.[index];
