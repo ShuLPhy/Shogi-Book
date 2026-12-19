@@ -1,6 +1,8 @@
 import * as Engine from './engine.js';
 import * as Model from './model.js';
-import {decodeKif, parseKIF, exportKIF, encodeKif} from './kif.js';
+import {decodeKif, exportKIF, encodeKif} from './kif.js';
+import {parseRecordText} from './record-import.js';
+import {readClipboardText, createImportGate} from './clipboard-import.js';
 import {createDemoLibrary} from './seed.js';
 import {buildMoveHistory, historyPathAt, historyBranchPath} from './move-history.js';
 
@@ -21,6 +23,7 @@ const icons = {
   first:'<path d="M5 5v14m13-14-7 7 7 7"/>',
   flip:'<path d="M5 7h14l-3-3M19 17H5l3 3M19 7l-3 3M5 17l3-3"/>',
   upload:'<path d="M12 16V3m-4 4 4-4 4 4M4 14v6h16v-6"/>',
+  clipboard:'<rect x="8" y="3" width="8" height="4" rx="1"/><path d="M8 5H5v16h14V5h-3M8 11h8M8 15h6"/>',
   download:'<path d="M12 3v13m-4-4 4 4 4-4M4 17v4h16v-4"/>',
   quiz:'<path d="m12 3 8 4-8 4-8-4Z"/><path d="M4 12l8 4 8-4M4 17l8 4 8-4"/>',
   more:'<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
@@ -357,22 +360,56 @@ function playMove(move) {
   }
   snapshot();const result=Model.addMove(book,key,move);ui.path.push(result.to);ui.selected=null;ui.editToken=null;changed(!result.createdNode&&result.createdEdge?'登録済みの局面に合流しました。':null);
 }
-function importDialog() {
+function importDialog(draft='') {
   ui.pendingImport=null;
-  openDialog('棋譜・定跡帳を読み込む',`<p class="help-text">KIF・KIFU・JSONに対応しています。元アプリのJSON定跡帳もそのまま移行できます。</p><label class="dropzone" id="file-dropzone">${icon('upload')}<strong>ファイルを選択、またはここにドロップ</strong><span>.kif / .kifu / .json</span><input type="file" id="import-file" accept=".kif,.kifu,.json,application/json" aria-label="読み込む棋譜ファイル"></label><p class="help-text">KIFの変化手順は自動で取り込み、同じ局面は合流します。</p>`,{footer:button('close-dialog','閉じる',null,'secondary')});
+  openDialog('棋譜・定跡帳を読み込む',`<div class="record-paste">${button('import-clipboard','クリップボードから貼り付け','clipboard','secondary')}<label class="form-field"><span>棋譜テキスト</span><textarea id="import-text" name="record" rows="6" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="KIF・KI2・CSA・JSONを貼り付け">${esc(draft)}</textarea></label><p id="import-status" class="help-text" role="status"></p></div><label class="dropzone import-file-zone" id="file-dropzone"><strong>${icon('upload')}ファイルから読み込む</strong><span>.kif / .kifu / .ki2 / .ki2u / .csa / .json / .txt</span><input type="file" id="import-file" accept=".kif,.kifu,.ki2,.ki2u,.csa,.json,.txt,application/json,text/plain" aria-label="読み込む棋譜ファイル"></label>`,{submit:'内容を確認',onSubmit:prepareTextImport});
+  const dialog=currentDialog;dialog.kind='import';dialog.gate=createImportGate(()=>currentDialog===dialog);
+}
+function clearImportMessage() {
+  const error=$('.dialog-error'),status=$('#import-status');if(error)error.textContent='';if(status)status.textContent='';
+}
+async function pasteImportClipboard(el) {
+  const dialog=currentDialog;if(dialog?.kind!=='import')return;
+  const isCurrent=dialog.gate.begin();clearImportMessage();el.disabled=true;el.setAttribute('aria-busy','true');
+  try {
+    const text=await readClipboardText(navigator.clipboard);
+    if(!isCurrent())return;
+    if(text.length>20*1024*1024)throw Error('棋譜テキストは20 MB以下にしてください。');
+    $('#import-text').value=text;$('#import-status').textContent='貼り付けました。';
+  } catch(error) {
+    if(isCurrent()){$('.dialog-error').textContent=error.message;$('#import-text')?.focus({preventScroll:true});}
+  } finally {if(el.isConnected){el.disabled=false;el.removeAttribute('aria-busy');}}
+}
+function parseImportJSON(text) {
+  const raw=JSON.parse(text.replace(/^\uFEFF/,''));
+  if(raw?.format==='joseki-notebook'&&raw.folders&&raw.books)return {value:Model.validateLibrary(raw),type:'library'};
+  return {value:Model.importBookJSON(raw),type:'book'};
+}
+function prepareTextImport(fd) {
+  const dialog=currentDialog;if(dialog?.kind!=='import')return;
+  dialog.gate.cancel();clearImportMessage();
+  const text=String(fd.get('record')||'');if(text.length>20*1024*1024)throw Error('棋譜テキストは20 MB以下にしてください。');
+  if(/^[{\[]/.test(text.trim()))showImportPreview({...parseImportJSON(text),name:'貼り付けたJSON',draft:text});
+  else {const parsed=parseRecordText(text);showImportPreview({value:parsed.book,warnings:parsed.warnings,name:`貼り付けた棋譜（${parsed.format}）`,draft:text});}
 }
 async function prepareImport(file) {
-  if(!file)return;if(file.size>25*1024*1024)throw Error('25 MBを超えるファイルです。定跡帳を分割して読み込んでください。');
-  toast('ファイルを確認しています…');
-  const name=file.name.replace(/\.[^.]+$/,'');let value,warnings=[],type='book';
-  if(/\.json$/i.test(file.name)) {
-    const raw=JSON.parse(await file.text());
-    if(raw.format==='joseki-notebook'&&raw.folders&&raw.books){value=Model.validateLibrary(raw);type='library';}
-    else value=Model.importBookJSON(raw);
-  } else {const parsed=parseKIF(decodeKif(await file.arrayBuffer()),{title:name});value=parsed.book;warnings=parsed.warnings||[];}
-  ui.pendingImport={type,value,warnings,name:file.name};
+  const dialog=currentDialog;if(!file||dialog?.kind!=='import')return;
+  const isCurrent=dialog.gate.begin();clearImportMessage();
+  try {
+    if(file.size>25*1024*1024)throw Error('25 MBを超えるファイルです。定跡帳を分割して読み込んでください。');
+    $('#import-status').textContent='ファイルを確認しています…';
+    const name=file.name.replace(/\.[^.]+$/,'');let pending;
+    if(/\.json$/i.test(file.name)) {const text=await file.text();if(!isCurrent())return;pending=parseImportJSON(text);}
+    else {const bytes=await file.arrayBuffer();if(!isCurrent())return;const parsed=parseRecordText(decodeKif(bytes),{title:name});pending={value:parsed.book,warnings:parsed.warnings};}
+    if(isCurrent())showImportPreview({...pending,name:file.name});
+  } catch(error) {if(isCurrent()){clearImportMessage();$('.dialog-error').textContent=error.message;$('#import-file').value='';}}
+}
+function showImportPreview({type='book',value,warnings=[],name,draft}) {
+  ui.pendingImport={type,value,warnings,name,draft};
   const stats=type==='library'?`${value.books.length}冊の定跡帳 / ${value.folders.length}フォルダ`:`${Object.keys(value.nodes).length}局面 / ${edgeCount(value)}手`;
-  openDialog('読み込み内容を確認',`<div class="file-summary">${icon('file')}<div><strong>${esc(file.name)}</strong><p>${stats}</p></div></div>${warnings.length?`<div class="warning-box"><strong>読み込み時の補足</strong><ul>${warnings.map(w=>`<li>${esc(w)}</li>`).join('')}</ul></div>`:''}${type==='library'?`<label class="form-field"><span>読み込み方法</span><select name="mode"><option value="append">フォルダごと現在のライブラリに追加</option><option value="replace">ライブラリ全体をバックアップから復元</option></select></label><p class="help-text">追加は既存の定跡を保持します。復元は現在のライブラリを置き換えます。</p>`:`<label class="form-field"><span>定跡帳の名前</span><input name="title" required maxlength="200" value="${esc(value.title||name)}"></label><label class="form-field"><span>読み込み方法</span><select name="mode"><option value="new">新しい定跡帳として追加</option>${currentBook()&&currentBook().root===value.root?'<option value="merge">現在の定跡帳に統合</option>':''}</select></label><label class="form-field"><span>新しく追加する場所</span><select name="folder">${folderOptions(ui.folderId)}</select></label><p class="help-text">統合では、既存のコメント・評価値を優先して、新しい局面と指し手を追加します。</p>`}`,{submit:'読み込む',onSubmit:fd=>applyImport(fd)});
+  const footer=draft===undefined?null:`${button('import-back','戻る',null,'secondary')}<button type="submit" class="button primary">読み込む</button>`;
+  openDialog('読み込み内容を確認',`<div class="file-summary">${icon('file')}<div><strong>${esc(name)}</strong><p>${stats}</p></div></div>${warnings.length?`<div class="warning-box"><strong>読み込み時の補足</strong><ul>${warnings.map(w=>`<li>${esc(w)}</li>`).join('')}</ul></div>`:''}${type==='library'?`<label class="form-field"><span>読み込み方法</span><select name="mode"><option value="append">フォルダごと現在のライブラリに追加</option><option value="replace">ライブラリ全体をバックアップから復元</option></select></label><p class="help-text">追加は既存の定跡を保持します。復元は現在のライブラリを置き換えます。</p>`:`<label class="form-field"><span>定跡帳の名前</span><input name="title" required maxlength="200" value="${esc(value.title||'読み込んだ棋譜')}"></label><label class="form-field"><span>読み込み方法</span><select name="mode"><option value="new">新しい定跡帳として追加</option>${currentBook()&&currentBook().root===value.root?'<option value="merge">現在の定跡帳に統合</option>':''}</select></label><label class="form-field"><span>新しく追加する場所</span><select name="folder">${folderOptions(ui.folderId)}</select></label><p class="help-text">統合では、既存のコメント・評価値を優先して、新しい局面と指し手を追加します。</p>`}`,{submit:'読み込む',onSubmit:fd=>applyImport(fd),footer});
+  currentDialog.kind='import-confirm';
 }
 function appendLibrary(source) {
   const rootFolder=Model.createFolder(library,uniqueFolderName('読み込んだ定跡'),null);const mapping=new Map([[null,rootFolder.id]]),remaining=[...source.folders];
@@ -512,6 +549,8 @@ async function handleAction(action,el) {
     case 'edge-delete':if(edge&&!ui.quiz)confirmDialog('指し手を削除',`「${moveLabel(book,key,edge.usi,ui.path)}」を削除します。他の経路からたどれる合流先は残ります。この局面からの候補手の削除は、すべての到達経路に反映されます。`,()=>{snapshot();Model.removeEdge(book,key,edge.usi);ui.path=validPath(book,ui.path);changed('指し手を削除しました。');});break;
     case 'undo':{if(!ui.undo.length||ui.quiz)return;const old=ui.undo.pop();library=old.library;ui.bookId=old.bookId;ui.folderId=old.folderId;ui.path=old.path;ui.selected=null;changed('直前の変更を元に戻しました。');break;}
     case 'import':importDialog();break;
+    case 'import-clipboard':await pasteImportClipboard(el);break;
+    case 'import-back':if(currentDialog?.kind==='import-confirm')importDialog(ui.pendingImport?.draft||'');break;
     case 'export':exportDialog();break;
     case 'export-diagram':exportDialog('diagram');break;
     case 'backup':exportDialog('library');break;
@@ -540,6 +579,7 @@ document.addEventListener('submit',async event=>{
 });
 document.addEventListener('input',event=>{
   const el=event.target;
+  if(el.id==='import-text'&&currentDialog?.kind==='import'){currentDialog.gate.cancel();clearImportMessage();return;}
   if(el.id==='book-search'){ui.search=el.value;renderTree();return;}
   if(el.dataset.nodeField==='comment'||el.dataset.nodeField==='score'){
     if(ui.quiz)return;const token=`${ui.bookId}:${currentKey()}:${el.id}`;if(ui.editToken!==token){snapshot();ui.editToken=token;}
@@ -550,7 +590,7 @@ document.addEventListener('input',event=>{
   if(el.closest('.quiz-settings'))updateQuizCount();
 });
 document.addEventListener('change',event=>{
-  const el=event.target;if(el.id==='import-file'){prepareImport(el.files[0]).catch(err=>{const target=$('.dialog-error');if(target)target.textContent=err.message;else toast(err.message,'error');});}
+  const el=event.target;if(el.id==='import-file')prepareImport(el.files[0]);
   if(el.id==='export-format')renderExportOptions();
   if(el.closest('.quiz-settings'))updateQuizCount();
 });
@@ -675,7 +715,7 @@ document.addEventListener('dragover',event=>{
 document.addEventListener('dragleave',event=>{event.target.closest('.dropzone')?.classList.remove('drag-over');if(!event.relatedTarget?.closest?.('.library-tree'))clearTreeDrop();});
 document.addEventListener('dragend',()=>{nativeTreeSource=null;clearTreeDrop();for(const row of $$('.drag-source'))row.classList.remove('drag-source');});
 document.addEventListener('drop',async event=>{
-  const zone=event.target.closest('.dropzone');if(zone){event.preventDefault();zone.classList.remove('drag-over');try{await prepareImport(event.dataTransfer.files[0]);}catch(err){$('.dialog-error').textContent=err.message;}return;}
+  const zone=event.target.closest('.dropzone');if(zone){event.preventDefault();zone.classList.remove('drag-over');await prepareImport(event.dataTransfer.files[0]);return;}
   if(!nativeTreeSource||ui.quiz)return;event.preventDefault();
   const source=nativeTreeSource,destination=treeDropAt(event.target,event.clientY,source);nativeTreeSource=null;clearTreeDrop();
   for(const row of $$('.drag-source'))row.classList.remove('drag-source');

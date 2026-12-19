@@ -213,7 +213,7 @@ function initialPosition(preamble) {
   return { pos: createPosition(toSFEN(pos)), headers };
 }
 
-function moveToken(position, body, previousTo, line) {
+function moveToken(position, body, previousTo, line, { allowImplicitDrops = false } = {}) {
   let token = cleanLine(body).replace(/[\s　]/g, '');
   const sideMark = /^[▲△☗☖]/u.exec(token);
   if (sideMark) {
@@ -254,7 +254,8 @@ function moveToken(position, body, previousTo, line) {
   }
   if (token && !/^\([0-9:]+(?:\/[0-9:]+)?\)(?:#.*)?$/.test(token) && !/^#/.test(token)) fail(line, `指し手の末尾「${token}」を読み取れません。`);
   if (drop && (promote || noPromote || promoted || from !== null || directions)) fail(line, '駒打ちの指定が不正です。');
-  let candidates = legalMoves(position).filter(move => {
+  const legal = legalMoves(position);
+  let candidates = legal.filter(move => {
     if (move.to !== to || !!move.promote !== promote) return false;
     if (drop) return move.drop === kind;
     if (move.drop || move.from === undefined) return false;
@@ -278,13 +279,19 @@ function moveToken(position, body, previousTo, line) {
       return true;
     });
   }
+  // KI2 omits 打 when no piece on the board can make this move. Keep KIF's
+  // coordinate-based parsing unchanged unless the KI2 adapter opts in.
+  if (allowImplicitDrops && !candidates.length && !drop && from === null &&
+      !directions && !promoted && !promote && !noPromote) {
+    candidates = legal.filter(move => move.drop === kind && move.to === to);
+  }
   if (!candidates.length) fail(line, `「${body}」はこの局面の合法手ではありません。手番・駒の配置・移動元を確認してください。`);
   if (candidates.length > 1) fail(line, `「${body}」の移動元を一つに決められません。(77)のような移動元座標を付けてください。`);
   return candidates[0];
 }
 
 /** Parse a complete record atomically. Any invalid move rejects the import. */
-export function parseKIF(text, { title } = {}) {
+export function parseKIF(text, { title, allowImplicitDrops = false } = {}) {
   if (typeof text !== 'string' || !text.trim()) throw new Error('KIFファイルが空です。');
   if (/^[{\[]/.test(text.trim())) throw new Error('JSONファイルです。定跡JSONの読み込みを選んでください。');
   if (text.length > MAX_TEXT_LENGTH) throw new Error('KIFテキストが大きすぎます。20 MB以下にしてください。');
@@ -381,7 +388,7 @@ export function parseKIF(text, { title } = {}) {
       const key = path[path.length - 1];
       const position = createPosition(book.nodes[key].sfen);
       const previousTo = pathMoves.length ? parseUSI(pathMoves[pathMoves.length - 1]).to : null;
-      const move = moveToken(position, body, previousTo, line);
+      const move = moveToken(position, body, previousTo, line, { allowImplicitDrops });
       const added = addMove(book, key, move);
       path.push(added.to);
       pathMoves.push(moveUSI(move));
@@ -391,7 +398,7 @@ export function parseKIF(text, { title } = {}) {
       recognized = true;
       continue;
     }
-    if (/^まで\s*\d+\s*手/.test(normalized)) { warnings.add('消費時間・終局結果は定跡データに保存していません。'); continue; }
+    if (/^まで\s*\d+\s*手/.test(normalized)) { ended = true; warnings.add('消費時間・終局結果は定跡データに保存していません。'); continue; }
     if (/^手数[-ー―－]*指[し]?手/.test(normalized)) { recognized = true; continue; }
     if (normalized.startsWith('|') || /^[+＋][-ー―－]+[+＋]$/.test(normalized) || /^(先手|後手|上手|下手)番$/.test(normalized)) {
       if (moveCount) fail(line, '指し手の途中に開始局面の盤面図があります。');

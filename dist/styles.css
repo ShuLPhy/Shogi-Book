@@ -333,6 +333,14 @@ h1, h2, h3, p { overflow-wrap: anywhere; }
 .dropzone strong { font-size: 14px; font-weight: 600; }
 .dropzone p { margin: 0; font-size: 12px; }
 .dropzone input[type='file'] { max-width: 100%; color: #6f8978; font-size: 12px; }
+.record-paste { display: grid; gap: 12px; margin-bottom: 18px; }
+.record-paste > .button { width: 100%; min-height: 42px; }
+.record-paste .form-field { margin: 0; }
+.record-paste textarea { min-height: 132px; max-height: 30dvh; resize: vertical; font-size: 16px; line-height: 1.5; }
+.record-paste .help-text:empty { display: none; }
+.import-file-zone { gap: 8px; padding: 13px 12px; }
+.import-file-zone strong { display: flex; align-items: center; gap: 8px; }
+.import-file-zone strong svg { width: 18px; height: 18px; }
 .file-summary { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-top: 12px; padding: 11px 13px; border-radius: 8px; background: #f3f6f7; color: #758991; font-size: 12px; }
 .file-summary strong { color: #4c6d5c; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
 .warning-box, .info-box, .error-box { margin: 13px 0; padding: 11px 13px; border: 1px solid; border-radius: 9px; font-size: 12px; line-height: 1.85; }
