@@ -451,7 +451,7 @@ export function exportKIF(book, { path, mode = 'all', title, maxLines = 20000 } 
   const warnings = new Set();
   const initial = createPosition(book.nodes[book.root].sfen);
   const safeTitle = String(title || book.title || '定跡').replace(/[\r\n\u0000-\u001f]/g, ' ').trim();
-  const lines = ['# ---- Joseki Notebook KIF ----', `表題：${safeTitle}`, ...positionHeader(initial), '先手：先手', '後手：後手', '手数----指手---------消費時間--'];
+  const lines = ['# ---- 将棋研究帳 KIF ----', `表題：${safeTitle}`, ...positionHeader(initial), '先手：先手', '後手：後手', '手数----指手---------消費時間--'];
   const note = key => {
     const node = book.nodes[key];
     if (node.comment) for (const line of String(node.comment).replace(/\r\n|\r/g, '\n').split('\n')) lines.push(`*${line}`);

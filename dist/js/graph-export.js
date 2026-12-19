@@ -87,7 +87,7 @@ function assemblePDF(images, width, height, title) {
     object(contentId, `<< /Length ${encodeAscii(commands).byteLength} >>\nstream\n${commands}endstream`);
   }
   const infoId = 3 + images.length * 3;
-  object(infoId, `<< /Title <${utf16Hex(title)}> /Producer (Joseki Notebook) >>`);
+  object(infoId, `<< /Title <${utf16Hex(title)}> /Producer <${utf16Hex('将棋研究帳')}> >>`);
   const xref = size;
   append(`xref\n0 ${infoId + 1}\n0000000000 65535 f \n`);
   for (let id = 1; id <= infoId; id++) append(`${String(offsets[id]).padStart(10, '0')} 00000 n \n`);

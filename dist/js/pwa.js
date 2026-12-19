@@ -44,7 +44,7 @@ function withDeadline(promise, operation, timeout=15000) {
 function operationFailed(operation,error) {
   state.phase=operation+(error?.name==='TimeoutError'?'-timeout':'-failed');
   if (state.offline!=='ready') state.offline='error';
-  console.warn('[定跡ノート PWA] '+state.phase,error);
+  console.warn('[将棋研究帳 PWA] '+state.phase,error);
   syncState();
 }
 
@@ -220,7 +220,7 @@ async function applyUpdate() {
     const result=await workerMessage(registration.waiting,'JOSEKI_PWA_ACTIVATE');
     if (!result.ok) {
       reloadPending=false;
-      throw new Error(result.reason==='other-windows'?'ほかのタブやウインドウの定跡ノートを閉じてから更新してください。':'新しい版を準備できていません。通信できる状態で再度お試しください。');
+      throw new Error(result.reason==='other-windows'?'ほかのタブやウインドウの将棋研究帳を閉じてから更新してください。':'新しい版を準備できていません。通信できる状態で再度お試しください。');
     }
     activationTimer=setTimeout(() => {
       if (!reloadPending) return;

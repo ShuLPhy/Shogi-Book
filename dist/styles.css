@@ -55,19 +55,14 @@ h1, h2, h3, p { overflow-wrap: anywhere; }
 }
 .brand { display: flex; align-items: center; gap: 11px; min-width: 0; }
 .brand-mark {
-  display: grid;
-  place-items: center;
+  display: block;
   flex: 0 0 36px;
   width: 36px;
-  height: 39px;
-  border-radius: 9px 9px 11px 11px;
+  height: 36px;
+  object-fit: cover;
+  border-radius: 9px;
   background: var(--green);
-  color: #fffdf6;
-  font-family: 'Yu Mincho', 'Hiragino Mincho ProN', 'Noto Serif CJK JP', serif;
-  font-size: 24px;
-  font-weight: 700;
 }
-.brand-mark svg { width: 25px; height: 25px; }
 .brand-name { font-size: 20px; font-weight: 750; letter-spacing: .06em; white-space: nowrap; }
 .brand-name > span { margin-left: 12px; color: #8ba194; font-size: 9px; font-weight: 500; letter-spacing: .13em; vertical-align: middle; }
 .brand-tagline { margin-top: 1px; color: var(--muted); font-size: 11px; line-height: 1.5; white-space: nowrap; }
@@ -366,7 +361,7 @@ h1, h2, h3, p { overflow-wrap: anywhere; }
 #toast.visible { opacity: 1; visibility: visible; transform: translate(-50%, 0); }
 #toast.error { background: #975546; color: #fff8f4; }
 .boot { min-height: 100dvh; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 15px; padding: 30px; text-align: center; }
-.boot-mark { display: grid; place-items: center; width: 62px; height: 67px; border-radius: 14px; background: var(--green); color: #fff9e9; font-family: 'Yu Mincho', 'Hiragino Mincho ProN', serif; font-size: 38px; font-weight: 700; }
+.boot-mark { display: block; width: 62px; height: 62px; object-fit: cover; border-radius: 14px; background: var(--green); }
 .boot h1 { margin: 6px 0 0; font-size: 25px; font-weight: 650; letter-spacing: .06em; }
 .boot p { margin: 0; color: #92a19d; font-size: 13px; }
 
@@ -458,7 +453,7 @@ h1, h2, h3, p { overflow-wrap: anywhere; }
 @media (max-width: 720px) {
   .app-header { height: 64px; padding: 0 15px; gap: 10px; }
   .brand { gap: 8px; }
-  .brand-mark { flex-basis: 31px; width: 31px; height: 34px; border-radius: 8px; font-size: 21px; }
+  .brand-mark { flex-basis: 31px; width: 31px; height: 31px; border-radius: 8px; }
   .brand-name { font-size: 17px; letter-spacing: .035em; }
   .brand-name > span { display: none; }
   .header-actions { gap: 4px; }
@@ -527,7 +522,7 @@ h1, h2, h3, p { overflow-wrap: anywhere; }
   .app-header { padding-right: 10px; padding-left: 10px; gap: 5px; }
   .brand { gap: 6px; }
   .brand-name { font-size: 16px; }
-  .brand-mark { width: 28px; height: 31px; flex-basis: 28px; font-size: 20px; }
+  .brand-mark { width: 28px; height: 28px; flex-basis: 28px; border-radius: 7px; }
   .header-actions { gap: 2px; }
   .header-actions .save-status { font-size: 10px; gap: 4px; }
   .header-actions .button { min-width: 29px; padding: 5px 6px; }

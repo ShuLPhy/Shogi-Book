@@ -1,14 +1,14 @@
 /* All app files belong to one release. scripts/prepare-release.mjs stamps this value. */
-const CACHE_REVISION = 'ccebc8aa6e3817800024';
+const CACHE_REVISION = '578bb8cd65604ee2be83';
 const BASE = new URL('./', self.location.href);
 const CACHE_PREFIX = `joseki-note:${encodeURIComponent(BASE.pathname)}:`;
 const CACHE_NAME = CACHE_PREFIX + CACHE_REVISION;
 const ASSETS = [
-  'index.html', 'styles.css', 'pwa.css', 'favicon.svg', 'manifest.webmanifest',
+  'index.html', 'styles.css', 'pwa.css', 'manifest.webmanifest',
   'js/app.js', 'js/engine.js', 'js/model.js', 'js/kif.js', 'js/record-import.js', 'js/clipboard-import.js', 'js/seed.js', 'js/move-history.js',
   'js/graph-export.js', 'js/graph-report.js', 'js/graph-layout.js', 'js/pwa.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png',
-  'icons/apple-touch-icon.png',
+  'icons/apple-touch-icon.png', 'icons/favicon-32.png', 'icons/favicon-64.png',
 ].map(path => new URL(path, BASE).href);
 const ASSET_SET = new Set(ASSETS);
 const INDEX = new URL('index.html', BASE).href;
@@ -34,7 +34,7 @@ async function validateAsset(response, url) {
   } else if (path.endsWith('.webmanifest')) {
     if (!['application/manifest+json', 'application/json', 'text/plain', 'application/octet-stream'].includes(type)) throw new Error('Expected a manifest.');
     const manifest = await response.clone().json();
-    if (manifest.name !== '定跡ノート' || manifest.start_url !== './') throw new Error('Unexpected app manifest.');
+    if (manifest.name !== '将棋研究帳' || manifest.start_url !== './') throw new Error('Unexpected app manifest.');
   } else if (path.endsWith('.png')) {
     if (type !== 'image/png') throw new Error('Expected a PNG icon.');
   } else if (path.endsWith('.svg') && type !== 'image/svg+xml') throw new Error('Expected an SVG icon.');

@@ -1,8 +1,8 @@
 {
-  "name": "定跡ノート",
-  "short_name": "定跡ノート",
+  "name": "将棋研究帳",
+  "short_name": "将棋研究帳",
   "lang": "ja",
-  "description": "将棋の定跡帳。分岐・合流・次の一手をオフラインで管理。",
+  "description": "将棋の定跡と局面の研究を記録。分岐・合流・次の一手をオフラインで管理。",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
